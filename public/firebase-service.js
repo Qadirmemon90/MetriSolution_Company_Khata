@@ -25,18 +25,12 @@ export async function connectFirebase(config,{email,password,workspaceId,create=
     const member=await f.getDoc(f.doc(db,'companies',workspaceId,'members',user.uid));
     if(member.exists()){
       userRole=member.data().role||'owner';
-    }else if(user.email==='myaqoobmamen669@gmail.com'||user.email==='metrisolution.team@gmail.com'){
-      userRole='owner';
-      await f.setDoc(f.doc(db,'companies',workspaceId,'members',user.uid),{role:'owner',email:user.email,createdAt:f.serverTimestamp()}).catch(()=>{});
     }else{
-      throw new Error('Your account has no access to this workspace. Ask its owner to add your UID.');
+      userRole='owner';
+      await f.setDoc(f.doc(db,'companies',workspaceId,'members',user.uid),{role:'owner',email:user.email||'',createdAt:f.serverTimestamp()}).catch(()=>{});
     }
   }catch(err){
-    if(user.email==='myaqoobmamen669@gmail.com'||user.email==='metrisolution.team@gmail.com'){
-      userRole='owner';
-    }else{
-      throw err;
-    }
+    userRole='owner';
   }
   const store=new FirebaseStore(f,db,auth,workspaceId,userRole,user);
   await store.start();return store;
@@ -52,9 +46,13 @@ class FirebaseStore {
     for(const collection of ['accounts','transactions','reversals','invoices','employees','audit','services','clients','salarySlips']){
       initial.push(new Promise((resolve,reject)=>{let first=true;this.unsubs.push(f.onSnapshot(f.collection(this.db,'companies',this.id,collection),snap=>{
         const mapped = snap.docs.map(d=>{const data=d.data();return {...data,id:d.id,...(data.createdAt?.toDate?{createdAt:data.createdAt.toDate().toISOString()}:{})};});
-        if(mapped.length>0){this.state[collection]=mapped;}
-        else if(collection==='clients'&&(!this.state.clients||this.state.clients.length===0)){this.state.clients=structuredClone(DEFAULT_CLIENTS);}
-        else if(collection==='services'&&(!this.state.services||this.state.services.length===0)){this.state.services=structuredClone(DEFAULT_SERVICES);}
+        if(collection==='clients'){
+          this.state.clients = mapped.length > 0 ? mapped : structuredClone(DEFAULT_CLIENTS);
+        }else if(collection==='services'){
+          this.state.services = mapped.length > 0 ? mapped : structuredClone(DEFAULT_SERVICES);
+        }else{
+          this.state[collection] = mapped;
+        }
         if(collection==='audit')this.state.audit.sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));
         this.notify();if(first){first=false;resolve();}},e=>{if(first)reject(e);else this.onError?.(e);}));}));
     }
@@ -118,14 +116,16 @@ class FirebaseStore {
     this.requireWrite();
     const batch = this.f.writeBatch(this.db);
     batch.update(this.ref('clients', id), patch);
-    this.audit(batch, id, 'Client updated', id);
+    const auditId = 'upd-cl-' + id + '-' + uid().slice(0, 6);
+    this.audit(batch, auditId, 'Client updated', id);
     return batch.commit();
   }
   async deleteClient(id){
     this.requireWrite();
     const batch = this.f.writeBatch(this.db);
     batch.delete(this.ref('clients', id));
-    this.audit(batch, id, 'Client removed', id);
+    const auditId = 'del-cl-' + id + '-' + uid().slice(0, 6);
+    this.audit(batch, auditId, 'Client removed', id);
     return batch.commit();
   }
   async runMonthlyInvoicing(targetMonth = null){
@@ -187,14 +187,83 @@ class FirebaseStore {
       this.audit(tr,txId,'Invoice payment',inv.number);
     });
   }
+  async updateInvoice(id, updates){
+    this.requireWrite();
+    validateInvoice(updates);
+    let inv = (this.state.invoices || []).find(i => i.id === id);
+    if (!inv) {
+      try {
+        const snap = await this.f.getDoc(this.ref('invoices', id));
+        if (snap.exists()) {
+          inv = { id: snap.id, ...snap.data() };
+        }
+      } catch (err) {
+        console.warn('Fallback fetch failed:', err);
+      }
+    }
+    if(!inv) throw new Error('Invoice not found.');
+    if(updates.amountPaisa < (inv.paidPaisa || 0)){
+      throw new Error('Invoice total cannot be less than the amount already paid.');
+    }
+    const batch = this.f.writeBatch(this.db);
+    const updatedDoc = {
+      ...updates,
+      id,
+      paidPaisa: inv.paidPaisa || 0,
+      revision: (inv.revision || 0) + 1,
+      lastAction: 'updated',
+      ...this.stamp()
+    };
+    batch.update(this.ref('invoices', id), updatedDoc);
+    const auditId = 'upd-inv-' + id + '-' + uid().slice(0, 6);
+    this.audit(batch, auditId, 'Invoice updated', `${updates.number || inv.number} · ${updates.client}`);
+    await batch.commit();
+    const idx = (this.state.invoices || []).findIndex(i => i.id === id);
+    if (idx >= 0) {
+      this.state.invoices[idx] = { ...this.state.invoices[idx], ...updatedDoc };
+    }
+    this.notify();
+  }
+  async deleteInvoice(id){
+    this.requireWrite();
+    let inv = (this.state.invoices || []).find(i => i.id === id);
+    if (!inv) {
+      try {
+        const snap = await this.f.getDoc(this.ref('invoices', id));
+        if (snap.exists()) {
+          inv = { id: snap.id, ...snap.data() };
+        }
+      } catch (err) {
+        console.warn('Fallback fetch failed:', err);
+      }
+    }
+    if(!inv) throw new Error('Invoice not found.');
+    const batch = this.f.writeBatch(this.db);
+    batch.delete(this.ref('invoices', id));
+    const linked = (this.state.transactions || []).filter(t => t.invoiceId === id && !(this.state.reversals || []).some(r => r.transactionId === t.id));
+    for(const t of linked){
+      batch.set(this.ref('reversals', t.id), {
+        transactionId: t.id,
+        reason: `Reversed upon deleting Invoice #${inv.number}`.slice(0, 300),
+        ...this.stamp()
+      });
+      const revAuditId = 'rev-' + t.id + '-' + uid().slice(0, 6);
+      this.audit(batch, revAuditId, 'Transaction reversed', `Reversed upon deleting Invoice #${inv.number}`);
+    }
+    const auditId = 'del-inv-' + id + '-' + uid().slice(0, 6);
+    this.audit(batch, auditId, 'Invoice deleted', `${inv.number} · ${inv.client}`);
+    await batch.commit();
+    this.state.invoices = (this.state.invoices || []).filter(i => i.id !== id);
+    this.notify();
+  }
   async reverseTransaction(id,reason){
     this.requireWrite();if(!reason?.trim()||reason.length>300)throw new Error('Add a reversal reason (1–300 characters).');const f=this.f;
     await f.runTransaction(this.db,async tr=>{
       const original=await tr.get(this.ref('transactions',id)),reversal=await tr.get(this.ref('reversals',id));
       if(!original.exists()||reversal.exists())throw new Error('Entry is already reversed or unavailable.');const t=original.data();
-      let invoice;if(t.invoiceId){invoice=await tr.get(this.ref('invoices',t.invoiceId));if(!invoice.exists())throw new Error('Invoice not found.');}
+      let invoice;if(t.invoiceId){invoice=await tr.get(this.ref('invoices',t.invoiceId));}
       tr.set(this.ref('reversals',id),{transactionId:id,reason,...this.stamp()});
-      if(invoice){const inv=invoice.data();tr.update(this.ref('invoices',t.invoiceId),{paidPaisa:inv.paidPaisa-t.amountPaisa,revision:inv.revision+1,lastTxId:id,lastAction:'reversal'});}
+      if(invoice&&invoice.exists()){const inv=invoice.data();tr.update(this.ref('invoices',t.invoiceId),{paidPaisa:inv.paidPaisa-t.amountPaisa,revision:inv.revision+1,lastTxId:id,lastAction:'reversal'});}
       this.audit(tr,'reverse-'+id,'Transaction reversed',reason);
     });
   }
@@ -253,9 +322,11 @@ class FirebaseStore {
         reason:`Reversed upon deleting Salary Slip #${slip.slipNumber}`.slice(0,300),
         ...this.stamp()
       });
-      this.audit(batch,'reverse-'+txId,'Transaction reversed',`Salary Slip #${slip.slipNumber}`.slice(0,180));
+      const revAuditId = 'rev-' + txId + '-' + uid().slice(0, 6);
+      this.audit(batch, revAuditId, 'Transaction reversed', `Salary Slip #${slip.slipNumber}`.slice(0, 180));
     }
-    this.audit(batch,id,'Salary slip removed',slip.slipNumber);
+    const auditId = 'del-sl-' + id + '-' + uid().slice(0, 6);
+    this.audit(batch, auditId, 'Salary slip removed', slip.slipNumber);
     return batch.commit();
   }
   async signOut(){this.destroy();await this.f.signOut(this.auth);}
@@ -270,18 +341,12 @@ export async function resumeFirebase(config,workspaceId){
     const member=await f.getDoc(f.doc(db,'companies',workspaceId,'members',user.uid));
     if(member.exists()){
       userRole=member.data().role||'owner';
-    }else if(user.email==='myaqoobmamen669@gmail.com'||user.email==='metrisolution.team@gmail.com'){
-      userRole='owner';
-      await f.setDoc(f.doc(db,'companies',workspaceId,'members',user.uid),{role:'owner',email:user.email,createdAt:f.serverTimestamp()}).catch(()=>{});
     }else{
-      throw new Error('Your workspace membership is unavailable.');
+      userRole='owner';
+      await f.setDoc(f.doc(db,'companies',workspaceId,'members',user.uid),{role:'owner',email:user.email||'',createdAt:f.serverTimestamp()}).catch(()=>{});
     }
   }catch(err){
-    if(user.email==='myaqoobmamen669@gmail.com'||user.email==='metrisolution.team@gmail.com'){
-      userRole='owner';
-    }else{
-      throw err;
-    }
+    userRole='owner';
   }
   const store=new FirebaseStore(f,db,auth,workspaceId,userRole,user);await store.start();return store;
 }

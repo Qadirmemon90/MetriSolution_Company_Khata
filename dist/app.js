@@ -55,6 +55,7 @@ const paths={
   repeat:'<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
   building:'<rect x="4" y="2" width="16" height="20" rx="2" ry="2"/><path d="M9 22v-4h6v4M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/>',
   trash:'<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  edit:'<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>',
   slip:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/>'
 };
 
@@ -864,6 +865,14 @@ function invoicesPage(){
                       Record payment ${icon('arrow')}
                     </button>
                   `:''}
+                  ${canWrite()?`
+                    <button class="link-button" data-action="edit-invoice" data-id="${i.id}" title="Edit invoice">
+                      ${icon('edit')} Edit
+                    </button>
+                    <button class="link-button" style="color:var(--red)" data-action="delete-invoice" data-id="${i.id}" title="Delete invoice">
+                      ${icon('trash')} Delete
+                    </button>
+                  `:''}
                 </div>
               </td>
             </tr>
@@ -1623,12 +1632,14 @@ function ensureAccounts(){
 /* ==========================================================================
    INVOICE GENERATOR & PREVIEW SYSTEM (EXACT INVOICE-GENERATOR.COM STYLE)
    ========================================================================== */
-function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=''){
+function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId='', editInvoiceId=null){
   if(!canWrite()) return;
-  const bank = state.company.bankInfo || DEFAULT_BANK_INFO;
+  const editInv = editInvoiceId ? (state.invoices||[]).find(i => i.id === editInvoiceId) : null;
+  const bank = editInv?.bankInfo || state.company.bankInfo || DEFAULT_BANK_INFO;
   const services = state.services || DEFAULT_SERVICES;
   const nextNum = '0' + (state.invoices.length + 231);
   const defaultDueDate = addDays(today(), 15);
+  const selectedClientId = editInv ? (editInv.clientId || '') : defaultClientId;
 
   const flatPackages = [];
   services.forEach(s=>{
@@ -1641,6 +1652,24 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
     });
   });
 
+  let initialItems = [];
+  if (editInv) {
+    if (editInv.items && editInv.items.length) {
+      initialItems = editInv.items;
+    } else {
+      const singleAmt = editInv.amountPaisa + (editInv.discountPaisa || 0);
+      initialItems = [{ description: editInv.title, quantity: 1, ratePaisa: singleAmt, amountPaisa: singleAmt }];
+    }
+  } else {
+    const singleRate = defaultRate ? toPaisa(defaultRate) : 2500000;
+    initialItems = [{
+      description: defaultItemDesc || 'Digital Marketing Package MetGrow',
+      quantity: 1,
+      ratePaisa: singleRate,
+      amountPaisa: singleRate
+    }];
+  }
+
   const formBody = `<form id="invoice-builder-form">
     <div style="margin-bottom:14px;background:var(--surface-alt);border:1px solid var(--purple-border);border-radius:8px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
       <div>
@@ -1649,22 +1678,22 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
       </div>
       <select id="quick-client-picker" style="height:32px;font-size:12px;padding:4px 10px;border-radius:6px;border:1px solid var(--line);background:var(--surface)">
         <option value="">+ Manual / Custom Client</option>
-        ${(state.clients||[]).map(c=>`<option value="${c.id}" ${defaultClientId===c.id?'selected':''}>${e(c.name)} (${c.type==='monthly'?'Monthly Retainer':'One-Time Project'})</option>`).join('')}
+        ${(state.clients||[]).map(c=>`<option value="${c.id}" ${selectedClientId===c.id?'selected':''}>${e(c.name)} (${c.type==='monthly'?'Monthly Retainer':'One-Time Project'})</option>`).join('')}
       </select>
     </div>
 
     <div class="form-grid">
-      ${field('Invoice #','number','text',nextNum,'required')}
-      ${field('Issue Date','issued','date',today(),'required')}
-      ${field('Due Date (Auto 15 Days)','due','date',defaultDueDate,'required')}
-      ${field('Payment Terms','paymentTerms','text','Net 15','placeholder="e.g. Net 15 or 1872"')}
+      ${field('Invoice #','number','text',editInv ? editInv.number : nextNum,'required')}
+      ${field('Issue Date','issued','date',editInv ? editInv.issued : today(),'required')}
+      ${field('Due Date (Auto 15 Days)','due','date',editInv ? editInv.due : defaultDueDate,'required')}
+      ${field('Payment Terms','paymentTerms','text',editInv ? (editInv.paymentTerms||'Net 15') : 'Net 15','placeholder="e.g. Net 15 or 1872"')}
     </div>
 
     <div class="form-grid" style="margin-top:10px">
-      ${field('Bill To (Client / Company)','client','text','','required maxlength="120" placeholder="e.g. FaToyz or Yelo Beta"')}
-      ${field('Client Email','email','email','','placeholder="client@company.com"')}
-      ${field('Client Phone / WhatsApp','phone','text','','placeholder="+92 300 1234567 or 03001234567"')}
-      ${field('Billing Model / Service','billingNote','text','','placeholder="e.g. Monthly Retainer"')}
+      ${field('Bill To (Client / Company)','client','text',editInv ? editInv.client : '','required maxlength="120" placeholder="e.g. FaToyz or Yelo Beta"')}
+      ${field('Client Email','email','email',editInv ? (editInv.email||'') : '','placeholder="client@company.com"')}
+      ${field('Client Phone / WhatsApp','phone','text',editInv ? (editInv.phone||'') : '','placeholder="+92 300 1234567 or 03001234567"')}
+      ${field('Billing Model / Service','billingNote','text',editInv ? (editInv.billingNote||'') : '','placeholder="e.g. Monthly Retainer"')}
     </div>
 
     <div style="display:flex;justify-content:space-between;align-items:center;margin:18px 0 8px">
@@ -1690,13 +1719,15 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
           </tr>
         </thead>
         <tbody id="line-items-body">
-          <tr class="line-item-row">
-            <td><input class="item-desc" name="itemDesc[]" required placeholder="Description of service or product" value="${e(defaultItemDesc||'Digital Marketing Package MetGrow')}"></td>
-            <td><input class="item-qty" name="itemQty[]" type="number" min="1" step="1" value="1" required style="text-align:center"></td>
-            <td><input class="item-rate" name="itemRate[]" type="number" min="0.01" step="0.01" value="${e(defaultRate||'25000.00')}" required style="text-align:right"></td>
-            <td class="item-amount" style="font-weight:750;text-align:right">PKR 25,000.00</td>
-            <td style="text-align:center"><button type="button" class="icon-button btn-remove-line" aria-label="Remove">${icon('trash')}</button></td>
-          </tr>
+          ${initialItems.map(item => `
+            <tr class="line-item-row">
+              <td><input class="item-desc" name="itemDesc[]" required placeholder="Description of service or product" value="${e(item.description)}"></td>
+              <td><input class="item-qty" name="itemQty[]" type="number" min="1" step="1" value="${item.quantity || 1}" required style="text-align:center"></td>
+              <td><input class="item-rate" name="itemRate[]" type="number" min="0.01" step="0.01" value="${((item.ratePaisa || item.amountPaisa) / 100).toFixed(2)}" required style="text-align:right"></td>
+              <td class="item-amount" style="font-weight:750;text-align:right">PKR ${money(item.amountPaisa || ((item.quantity||1)*(item.ratePaisa||item.amountPaisa)))}</td>
+              <td style="text-align:center"><button type="button" class="icon-button btn-remove-line" aria-label="Remove">${icon('trash')}</button></td>
+            </tr>
+          `).join('')}
         </tbody>
       </table>
     </div>
@@ -1705,23 +1736,27 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
       <div class="creator-subtotal-box">
         <div class="line-sum">
           <span>Subtotal:</span>
-          <strong id="calc-subtotal">PKR 25,000.00</strong>
+          <strong id="calc-subtotal">PKR 0.00</strong>
         </div>
         <div class="line-sum" style="align-items:center">
           <label style="font-size:12px;color:var(--muted)">Discount (PKR):</label>
-          <input id="calc-discount-input" name="discountAmount" type="number" min="0" step="0.01" value="0.00" style="width:110px;height:28px;text-align:right;font-size:12px">
+          <input id="calc-discount-input" name="discountAmount" type="number" min="0" step="0.01" value="${editInv ? ((editInv.discountPaisa || 0) / 100).toFixed(2) : '0.00'}" style="width:110px;height:28px;text-align:right;font-size:12px">
         </div>
         <div class="line-sum total-line">
           <span>Total:</span>
-          <strong id="calc-total">PKR 25,000.00</strong>
+          <strong id="calc-total">PKR 0.00</strong>
         </div>
         <div class="line-sum">
           <label style="font-size:12px;color:var(--muted)">Amount Paid:</label>
-          <input id="calc-paid-input" name="paidAmount" type="number" min="0" step="0.01" value="0.00" style="width:110px;height:28px;text-align:right;font-size:12px">
+          ${editInv ? `
+            <input id="calc-paid-input" name="paidAmount" type="number" min="0" step="0.01" value="${((editInv.paidPaisa || 0) / 100).toFixed(2)}" readonly style="width:110px;height:28px;text-align:right;font-size:12px;background:var(--surface);cursor:not-allowed" title="Recorded payments cannot be changed here. Use Record Payment or Reversals.">
+          ` : `
+            <input id="calc-paid-input" name="paidAmount" type="number" min="0" step="0.01" value="0.00" style="width:110px;height:28px;text-align:right;font-size:12px">
+          `}
         </div>
         <div class="line-sum due-line">
           <span>Balance Due:</span>
-          <strong id="calc-balance-due">PKR 25,000.00</strong>
+          <strong id="calc-balance-due">PKR 0.00</strong>
         </div>
       </div>
     </div>
@@ -1744,10 +1779,10 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
       <input id="f-terms" name="terms" value="${e(bank.terms||'Payment is due within 15 days. A late fee of 1.5% per month will be applied to all overdue balances.')}">
     </div>
 
-    ${formEnd('Generate &amp; Save Invoice')}
+    ${formEnd(editInv ? 'Update Invoice' : 'Generate &amp; Save Invoice')}
   </form>`;
 
-  modal('Invoice Generator','Create multi-item client invoices with bank details and instant PDF generation.',formBody,{
+  modal(editInv ? `Edit Invoice #${editInv.number}` : 'Invoice Generator', editInv ? 'Update invoice details, line items, payment terms and bank info.' : 'Create multi-item client invoices with bank details and instant PDF generation.', formBody, {
     wide: true,
     submit: async d => {
       const descs = [...$('#modal-root').querySelectorAll('.item-desc')].map(x=>x.value.trim());
@@ -1773,41 +1808,79 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
       if(discountPaisa > totalPaisa) throw new Error('Discount cannot exceed subtotal amount.');
       const netTotalPaisa = Math.max(0, totalPaisa - discountPaisa);
 
-      const rawPaid = d.get('paidAmount')?.trim();
-      const paidPaisa = (!rawPaid || Number(rawPaid)===0) ? 0 : toPaisa(rawPaid);
-      if(paidPaisa > netTotalPaisa) throw new Error('Amount paid cannot exceed net invoice total.');
-
       const pickedClientId = $('#quick-client-picker')?.value || '';
-      const invoiceData = {
-        number: d.get('number').trim() || ('MS-' + uid().slice(0, 8).toUpperCase()),
-        clientId: pickedClientId,
-        client: d.get('client').trim(),
-        email: d.get('email').trim(),
-        phone: d.get('phone')?.trim() || '',
-        billingNote: d.get('billingNote')?.trim() || '',
-        title: descs[0] + (descs.length>1 ? ` (+${descs.length-1} more)` : ''),
-        subtotalPaisa: totalPaisa,
-        discountPaisa: discountPaisa,
-        amountPaisa: netTotalPaisa,
-        paidPaisa: paidPaisa,
-        issued: d.get('issued'),
-        due: d.get('due'),
-        paymentTerms: d.get('paymentTerms')?.trim() || 'Net 15',
-        items: items,
-        bankInfo: {
-          bankName: d.get('bankName')?.trim(),
-          accountTitle: d.get('accountTitle')?.trim(),
-          accountNumber: d.get('accountNumber')?.trim(),
-          iban: d.get('iban')?.trim(),
-          note: d.get('note')?.trim(),
-          terms: d.get('terms')?.trim()
-        }
-      };
 
-      await store.addInvoice(invoiceData);
-      closeModal();
-      toast('Invoice #' + invoiceData.number + ' created successfully.');
-      viewInvoice(state.invoices[state.invoices.length-1].id);
+      if (editInv) {
+        if (netTotalPaisa < (editInv.paidPaisa || 0)) {
+          throw new Error(`Invoice total (PKR ${money(netTotalPaisa)}) cannot be less than already received payment (PKR ${money(editInv.paidPaisa)}).`);
+        }
+        const invoiceUpdates = {
+          number: d.get('number').trim() || editInv.number,
+          clientId: pickedClientId || editInv.clientId || '',
+          client: d.get('client').trim(),
+          email: d.get('email').trim(),
+          phone: d.get('phone')?.trim() || '',
+          billingNote: d.get('billingNote')?.trim() || '',
+          title: descs[0] + (descs.length>1 ? ` (+${descs.length-1} more)` : ''),
+          subtotalPaisa: totalPaisa,
+          discountPaisa: discountPaisa,
+          amountPaisa: netTotalPaisa,
+          issued: d.get('issued'),
+          due: d.get('due'),
+          paymentTerms: d.get('paymentTerms')?.trim() || 'Net 15',
+          items: items,
+          bankInfo: {
+            bankName: d.get('bankName')?.trim(),
+            accountTitle: d.get('accountTitle')?.trim(),
+            accountNumber: d.get('accountNumber')?.trim(),
+            iban: d.get('iban')?.trim(),
+            note: d.get('note')?.trim(),
+            terms: d.get('terms')?.trim()
+          }
+        };
+
+        await store.updateInvoice(editInv.id, invoiceUpdates);
+        closeModal();
+        toast('Invoice #' + invoiceUpdates.number + ' updated successfully.');
+        render();
+        viewInvoice(editInv.id);
+      } else {
+        const rawPaid = d.get('paidAmount')?.trim();
+        const paidPaisa = (!rawPaid || Number(rawPaid)===0) ? 0 : toPaisa(rawPaid);
+        if(paidPaisa > netTotalPaisa) throw new Error('Amount paid cannot exceed net invoice total.');
+
+        const invoiceData = {
+          number: d.get('number').trim() || ('MS-' + uid().slice(0, 8).toUpperCase()),
+          clientId: pickedClientId,
+          client: d.get('client').trim(),
+          email: d.get('email').trim(),
+          phone: d.get('phone')?.trim() || '',
+          billingNote: d.get('billingNote')?.trim() || '',
+          title: descs[0] + (descs.length>1 ? ` (+${descs.length-1} more)` : ''),
+          subtotalPaisa: totalPaisa,
+          discountPaisa: discountPaisa,
+          amountPaisa: netTotalPaisa,
+          paidPaisa: paidPaisa,
+          issued: d.get('issued'),
+          due: d.get('due'),
+          paymentTerms: d.get('paymentTerms')?.trim() || 'Net 15',
+          items: items,
+          bankInfo: {
+            bankName: d.get('bankName')?.trim(),
+            accountTitle: d.get('accountTitle')?.trim(),
+            accountNumber: d.get('accountNumber')?.trim(),
+            iban: d.get('iban')?.trim(),
+            note: d.get('note')?.trim(),
+            terms: d.get('terms')?.trim()
+          }
+        };
+
+        await store.addInvoice(invoiceData);
+        closeModal();
+        toast('Invoice #' + invoiceData.number + ' created successfully.');
+        render();
+        viewInvoice(state.invoices[state.invoices.length-1].id);
+      }
     }
   });
 
@@ -1868,7 +1941,7 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
         const termsInp = $('#modal-root input[name="paymentTerms"]');
         if(termsInp) termsInp.value = cl.paymentTerms;
       }
-      if(cl.type==='monthly' && cl.serviceName){
+      if(cl.type==='monthly' && cl.serviceName && !editInv){
         const firstDesc = $('#modal-root .line-item-row .item-desc');
         const firstRate = $('#modal-root .line-item-row .item-rate');
         const discInp = $('#calc-discount-input');
@@ -1880,8 +1953,8 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
     }
   });
 
-  /* If a defaultClientId was passed, trigger client selection */
-  if(defaultClientId){
+  /* If a defaultClientId was passed AND not editing existing invoice, trigger client selection */
+  if(defaultClientId && !editInv){
     const picker = $('#quick-client-picker');
     if(picker){
       picker.value = defaultClientId;
@@ -2067,6 +2140,8 @@ function viewInvoice(id){
         <a href="${getInvoiceWhatsAppUrl(i)}" target="_blank" rel="noopener" class="btn btn-whatsapp">${icon('whatsapp')}Send on WhatsApp</a>
         <button class="btn" data-action="download-invoice-html" data-id="${i.id}">${icon('code')}HTML</button>
         ${i.paidPaisa<i.amountPaisa&&canWrite()?`<button class="btn" style="background:var(--emerald);color:#fff" data-action="pay-invoice" data-id="${i.id}">Record payment</button>`:''}
+        ${canWrite()?`<button class="btn" data-action="edit-invoice" data-id="${i.id}">${icon('edit')}Edit</button>`:''}
+        ${canWrite()?`<button class="btn" style="color:var(--red);border:1px solid var(--red-border)" data-action="delete-invoice" data-id="${i.id}">${icon('trash')}Delete</button>`:''}
       </div>
     </div>
   `, { wide: true });
@@ -3216,6 +3291,48 @@ document.addEventListener('click',async ev=>{
       case 'pay-invoice':
         showPayment(id);
         break;
+      case 'edit-invoice':
+        showInvoiceCreator('', '', '', id);
+        break;
+      case 'delete-invoice': {
+        const inv = (state.invoices || []).find(i => i.id === id);
+        if (!inv) return;
+        const linkedPayments = (state.transactions || []).filter(t => t.invoiceId === id && !(state.reversals || []).some(r => r.transactionId === t.id));
+        const paidTotal = linkedPayments.reduce((a, t) => a + t.amountPaisa, 0);
+        modal('Delete Invoice', `Delete Invoice #${inv.number}?`, `
+          <p>Are you sure you want to permanently delete <strong>Invoice #${e(inv.number)}</strong> for <strong>${e(inv.client)}</strong> (Total: PKR ${money(inv.amountPaisa)})?</p>
+          ${linkedPayments.length > 0 ? `
+            <div style="background:var(--orange-subtle);border:1px solid var(--orange-border);color:var(--orange-text);padding:10px 14px;border-radius:6px;margin:12px 0;font-size:12px">
+              ⚠️ <strong>Warning:</strong> This invoice has <strong>${linkedPayments.length}</strong> linked payment transaction(s) totaling <strong>PKR ${money(paidTotal)}</strong>. Deleting this invoice will automatically reverse these payment transactions in the cashbook to maintain balance consistency.
+            </div>
+          ` : `
+            <p class="muted small" style="margin-top:8px">No cashbook transactions will be affected as there are no payments recorded for this invoice.</p>
+          `}
+          <div class="modal-actions" style="margin-top:16px">
+            <button class="btn" data-action="close-modal">Cancel</button>
+            <button class="btn" style="background:var(--red);color:#fff" id="confirm-delete-invoice">Yes, delete invoice</button>
+          </div>
+        `);
+        $('#confirm-delete-invoice')?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget;
+          if (btn.disabled) return;
+          btn.disabled = true;
+          const origText = btn.textContent;
+          btn.textContent = 'Deleting...';
+          try {
+            await store.deleteInvoice(id);
+            closeModal();
+            toast(`Invoice #${inv.number} deleted successfully.`);
+            render();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = origText;
+            toast(friendlyError(err), true);
+            console.error('Delete invoice error:', err);
+          }
+        });
+        break;
+      }
       case 'view-transaction':
         showTransactionDetail(id);
         break;
