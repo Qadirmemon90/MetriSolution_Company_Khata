@@ -561,13 +561,54 @@ export class DemoStore {
     });
   }
 
+  async updateInvoice(id, updates) {
+    const inv = this.state.invoices.find(i => i.id === id);
+    if (!inv) throw new Error('Invoice not found.');
+    validateInvoice(updates);
+    if (updates.amountPaisa < (inv.paidPaisa || 0)) {
+      throw new Error('Invoice total cannot be less than the amount already paid.');
+    }
+    return this.mutate('Invoice updated', `${updates.number || inv.number} · ${updates.client}`, s => {
+      const idx = s.invoices.findIndex(i => i.id === id);
+      if (idx !== -1) {
+        s.invoices[idx] = {
+          ...s.invoices[idx],
+          ...updates,
+          id,
+          paidPaisa: inv.paidPaisa || 0,
+          revision: (inv.revision || 0) + 1
+        };
+      }
+    });
+  }
+
+  async deleteInvoice(id) {
+    const inv = this.state.invoices.find(i => i.id === id);
+    if (!inv) throw new Error('Invoice not found.');
+    return this.mutate('Invoice deleted', `${inv.number} · ${inv.client}`, s => {
+      s.invoices = s.invoices.filter(i => i.id !== id);
+      const linked = s.transactions.filter(t => t.invoiceId === id && !s.reversals.some(r => r.transactionId === t.id));
+      for (const t of linked) {
+        s.reversals.push({
+          transactionId: t.id,
+          reason: `Reversed upon deleting Invoice #${inv.number}`,
+          createdBy: this.user.uid,
+          createdAt: new Date().toISOString()
+        });
+      }
+    });
+  }
+
   async reverseTransaction(id, reason) {
     const t = this.state.transactions.find(t => t.id === id);
     if (!t || this.state.reversals.some(r => r.transactionId === id)) throw new Error('Entry is already reversed or unavailable.');
     if (!reason?.trim() || reason.length > 300) throw new Error('Add a reversal reason (1–300 characters).');
     return this.mutate('Transaction reversed', `${t.description}: ${reason}`, s => {
       s.reversals.push({ transactionId: id, reason, createdBy: this.user.uid, createdAt: new Date().toISOString() });
-      if (t.invoiceId) s.invoices.find(i => i.id === t.invoiceId).paidPaisa -= t.amountPaisa;
+      if (t.invoiceId) {
+        const inv = s.invoices.find(i => i.id === t.invoiceId);
+        if (inv) inv.paidPaisa -= t.amountPaisa;
+      }
     });
   }
 

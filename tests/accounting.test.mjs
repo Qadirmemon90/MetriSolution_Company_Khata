@@ -139,3 +139,105 @@ test('creating salary slip with account deduction creates a transaction and upda
   assert.equal(store.state.reversals.length, 1);
   assert.equal(balances(store.state)[accId], 20000000);
 });
+
+test('updating an invoice edits details, recalculates and prevents lowering below paid amount', async () => {
+  memory.clear();
+  const store = new DemoStore();
+  await store.reset(true);
+  await store.addAccount({ name: 'Bank Account', type: 'Bank', openingPaisa: 1000000 });
+  const accId = store.state.accounts[0].id;
+
+  await store.addInvoice({
+    number: 'MS-TEST-001',
+    client: 'Acme Corp',
+    title: 'Initial Title',
+    subtotalPaisa: 5000000,
+    discountPaisa: 0,
+    amountPaisa: 5000000,
+    paidPaisa: 2000000,
+    issued: today(),
+    due: addDays(today(), 15),
+    items: [{ description: 'Initial Title', quantity: 1, ratePaisa: 5000000, amountPaisa: 5000000 }]
+  });
+
+  const invId = store.state.invoices[0].id;
+  assert.equal(store.state.invoices[0].paidPaisa, 2000000);
+
+  // Updating details successfully
+  await store.updateInvoice(invId, {
+    number: 'MS-TEST-001-REV',
+    client: 'Acme Corp Updated',
+    title: 'Updated Scope of Work',
+    subtotalPaisa: 6000000,
+    discountPaisa: 500000,
+    amountPaisa: 5500000,
+    issued: today(),
+    due: addDays(today(), 20),
+    paymentTerms: 'Net 20',
+    items: [{ description: 'Updated Scope of Work', quantity: 1, ratePaisa: 6000000, amountPaisa: 6000000 }]
+  });
+
+  const updated = store.state.invoices[0];
+  assert.equal(updated.number, 'MS-TEST-001-REV');
+  assert.equal(updated.client, 'Acme Corp Updated');
+  assert.equal(updated.title, 'Updated Scope of Work');
+  assert.equal(updated.amountPaisa, 5500000);
+  assert.equal(updated.paidPaisa, 2000000); // paidPaisa is preserved!
+  assert.equal(updated.revision, 2);
+
+  // Attempting to reduce invoice total below already paid amount (2,000,000 paisa) must fail!
+  await assert.rejects(() => store.updateInvoice(invId, {
+    client: 'Acme Corp Updated',
+    title: 'Too Small Total',
+    amountPaisa: 1500000,
+    issued: today(),
+    due: addDays(today(), 20)
+  }), /Invoice total cannot be less than the amount already paid/);
+
+  // Non-existent invoice throws
+  await assert.rejects(() => store.updateInvoice('missing-id', {
+    client: 'Ghost',
+    title: 'Ghost',
+    amountPaisa: 1000000,
+    issued: today(),
+    due: today()
+  }), /Invoice not found/);
+});
+
+test('deleting an invoice removes it and automatically reverses any linked payment transactions', async () => {
+  memory.clear();
+  const store = new DemoStore();
+  await store.reset(true);
+  await store.addAccount({ name: 'Primary Bank', type: 'Bank', openingPaisa: 10000000 }); // 100,000 PKR
+  const accId = store.state.accounts[0].id;
+
+  // Create invoice with advance payment
+  await store.addInvoice({
+    number: 'MS-DEL-001',
+    client: 'Omega Tech',
+    title: 'Custom Integration',
+    subtotalPaisa: 4000000,
+    discountPaisa: 0,
+    amountPaisa: 4000000,
+    paidPaisa: 1500000, // 15,000 PKR paid as advance
+    issued: today(),
+    due: addDays(today(), 15)
+  });
+
+  const invId = store.state.invoices[0].id;
+  assert.equal(balances(store.state)[accId], 11500000); // 100,000 + 15,000
+  assert.equal(store.state.transactions.length, 1);
+  assert.equal(store.state.transactions[0].invoiceId, invId);
+
+  // Delete invoice
+  await store.deleteInvoice(invId);
+
+  assert.equal(store.state.invoices.length, 0);
+  assert.equal(store.state.reversals.length, 1);
+  assert.equal(store.state.reversals[0].transactionId, store.state.transactions[0].id);
+  // Bank balance restored back to opening balance!
+  assert.equal(balances(store.state)[accId], 10000000);
+
+  // Non-existent invoice throws
+  await assert.rejects(() => store.deleteInvoice('non-existent'), /Invoice not found/);
+});

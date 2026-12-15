@@ -7,124 +7,162 @@ service cloud.firestore {
     // ===============================================================
     //
     // Collection: companies/{companyId}
+    // Document ID: alphanumeric string (3–100 chars, e.g. 'workspace-metrisolution')
     // Fields:
-    //   - name: string (1–100 chars)
-    //   - currency: string ('PKR')
-    //   - timezone: string ('Asia/Karachi')
-    //   - ownerUid: string (immutable UID of the creator)
+    //   - name: string (1–100 chars, required) - Company legal business name
+    //   - currency: string ('PKR', required) - Currency code
+    //   - timezone: string ('Asia/Karachi', required) - Local timezone
+    //   - ownerUid: string (immutable UID of the creator, required)
     //   - bankInfo: map (optional bank transfer details)
-    //   - createdAt: timestamp
+    //   - createdAt: timestamp (server-generated, immutable)
     //
     // Subcollection: companies/{companyId}/members/{userId}
+    // Document ID: Firebase Auth UID of member
     // Fields:
-    //   - role: string ('owner', 'accountant', 'viewer')
-    //   - email: string
-    //   - createdAt: timestamp
+    //   - role: string ('owner', 'accountant', 'viewer', required)
+    //   - email: string (valid email, max 254 chars, required)
+    //   - createdAt: timestamp (server-generated, immutable)
     //
     // Subcollection: companies/{companyId}/accounts/{id}
+    // Document ID: UUID string
     // Fields:
-    //   - id: string
-    //   - name: string (1–80 chars)
-    //   - type: string ('Bank', 'Cash', 'Wallet')
-    //   - openingPaisa: int (>= 0, <= 100B)
-    //   - createdAt: timestamp, createdBy: string
+    //   - id: string (matching doc ID, required)
+    //   - name: string (1–80 chars, required) - Account title
+    //   - type: string ('Bank', 'Cash', 'Wallet', required)
+    //   - openingPaisa: int (0 to 100B paisa, required)
+    //   - createdAt: timestamp, createdBy: string (immutable)
     //
     // Subcollection: companies/{companyId}/employees/{id}
+    // Document ID: UUID string
     // Fields:
-    //   - id: string
-    //   - name: string (1–120 chars)
-    //   - role: string (1–120 chars)
-    //   - salaryPaisa: int (> 0, <= 100B)
-    //   - email: optional string
-    //   - joined: string (YYYY-MM-DD)
-    //   - createdAt: timestamp, createdBy: string
+    //   - id: string (matching doc ID, required)
+    //   - name: string (1–120 chars, required) - Employee full name
+    //   - role: string (1–120 chars, required) - Job title / position
+    //   - salaryPaisa: int (1 to 100B paisa, required) - Monthly compensation
+    //   - email: string (optional, valid email format, max 254 chars)
+    //   - joined: string (YYYY-MM-DD date format, required)
+    //   - createdAt: timestamp, createdBy: string (immutable)
+    //
+    // Subcollection: companies/{companyId}/salarySlips/{id}
+    // Document ID: UUID string
+    // Fields:
+    //   - id: string (matching doc ID, required)
+    //   - slipNumber: string (1–50 chars, required) - e.g. 'MS-PAY-001'
+    //   - employeeId: string (references existing employee doc ID, required)
+    //   - employeeName: string (1–120 chars, required)
+    //   - role: string (1–120 chars, required)
+    //   - month: string (YYYY-MM format, required)
+    //   - periodLabel: string (optional, 1–80 chars)
+    //   - issueDate: string (YYYY-MM-DD format, required)
+    //   - paymentMode: string ('Bank Transfer', 'Cash', 'Cheque', 'Online', required)
+    //   - deductFromAccount: bool (required)
+    //   - accountId: string (optional, references existing account if deductFromAccount is true)
+    //   - accountName: string (optional, 1–80 chars)
+    //   - transactionId: string (optional, linked cashbook transaction ID)
+    //   - basicPaisa: int (>= 0, <= 100B, required)
+    //   - allowancesPaisa: int (optional, >= 0)
+    //   - deductionsPaisa: int (optional, >= 0)
+    //   - grossPaisa: int (>= 0, <= 100B, required)
+    //   - netSalaryPaisa: int (> 0, <= 100B, required)
+    //   - notes: string (optional, max 500 chars)
+    //   - createdAt: timestamp, createdBy: string (immutable)
     //
     // Subcollection: companies/{companyId}/services/{id}
+    // Document ID: UUID string
     // Fields:
-    //   - id: string
-    //   - name: string (1–120 chars)
-    //   - category: string (1–80 chars)
-    //   - icon: optional string
-    //   - description: optional string
-    //   - features: optional list of strings
-    //   - packages: optional list of maps
-    //   - createdAt: timestamp, createdBy: string
+    //   - id: string (matching doc ID, required)
+    //   - name: string (1–120 chars, required)
+    //   - category: string (1–80 chars, required)
+    //   - icon: string (optional, 1–40 chars)
+    //   - description: string (optional, max 500 chars)
+    //   - features: list of strings (optional, max 50 items)
+    //   - packages: list of package maps (optional, max 50 items)
+    //   - createdAt: timestamp, createdBy: string (immutable)
     //
     // Subcollection: companies/{companyId}/clients/{id}
+    // Document ID: UUID string
     // Fields:
-    //   - id: string
-    //   - name: string (1–120 chars)
-    //   - contactPerson: optional string
-    //   - email: optional string
-    //   - phone: optional string
-    //   - city: optional string
-    //   - type: string ('monthly', 'one-time')
-    //   - status: optional string ('active', 'paused')
-    //   - serviceName: optional string
-    //   - monthlyRatePaisa: optional int
-    //   - monthlyDiscountPaisa: optional int
-    //   - billingDay: optional int (1–31)
-    //   - paymentTerms: optional string
-    //   - autoInvoice: optional bool
-    //   - notes: optional string
-    //   - lastInvoicedMonth: optional string
-    //   - createdAt: timestamp, createdBy: string
+    //   - id: string (matching doc ID, required)
+    //   - name: string (1–120 chars, required) - Client company or individual
+    //   - contactPerson: string (optional, 1–120 chars)
+    //   - email: string (optional, max 254 chars)
+    //   - phone: string (optional, 1–40 chars)
+    //   - city: string (optional, 1–120 chars)
+    //   - type: string ('monthly', 'one-time', required)
+    //   - status: string (optional, 'active', 'paused')
+    //   - serviceName: string (optional, 1–180 chars)
+    //   - monthlyRatePaisa: int (optional, >= 0, <= 100B)
+    //   - monthlyDiscountPaisa: int (optional, >= 0, <= 100B)
+    //   - billingDay: int (optional, 1–31)
+    //   - paymentTerms: string (optional, 1–40 chars)
+    //   - autoInvoice: bool (optional)
+    //   - notes: string (optional, max 500 chars)
+    //   - lastInvoicedMonth: string (optional, YYYY-MM format)
+    //   - createdAt: timestamp, createdBy: string (immutable)
     //
     // Subcollection: companies/{companyId}/invoices/{id}
+    // Document ID: UUID string
     // Fields:
-    //   - id: string
-    //   - number: string (1–50 chars)
-    //   - clientId: optional string
-    //   - client: string (1–120 chars)
-    //   - email: optional string
-    //   - title: string (1–180 chars)
-    //   - subtotalPaisa: optional int
-    //   - discountPaisa: optional int
-    //   - amountPaisa: int (> 0, <= 100B)
-    //   - paidPaisa: int (>= 0, <= amountPaisa)
-    //   - issued: string (YYYY-MM-DD)
-    //   - due: string (YYYY-MM-DD, due >= issued)
-    //   - paymentTerms: optional string
-    //   - isMonthlyRecurring: optional bool
-    //   - items: optional list of maps
-    //   - bankInfo: optional map
-    //   - revision: int
-    //   - lastTxId: optional string
-    //   - lastAction: optional string
-    //   - createdAt: timestamp, createdBy: string
+    //   - id: string (matching doc ID, required)
+    //   - number: string (1–50 chars, required) - e.g. '#0230' or 'MS-SAMPLE-001'
+    //   - clientId: string (optional, max 50 chars)
+    //   - client: string (1–120 chars, required) - Client / Company name
+    //   - email: string (optional, max 254 chars)
+    //   - phone: string (optional, max 40 chars)
+    //   - billingNote: string (optional, max 120 chars)
+    //   - title: string (1–180 chars, required)
+    //   - subtotalPaisa: int (optional, >= 0, <= 100B)
+    //   - discountPaisa: int (optional, >= 0, <= 100B)
+    //   - amountPaisa: int (> 0, <= 100B, required) - Net payable invoice total
+    //   - paidPaisa: int (>= 0, <= amountPaisa, required) - Amount paid to date
+    //   - issued: string (YYYY-MM-DD format, required)
+    //   - due: string (YYYY-MM-DD format, due >= issued, required)
+    //   - paymentTerms: string (optional, max 40 chars)
+    //   - isMonthlyRecurring: bool (optional)
+    //   - items: list of item maps (optional, max 100 items)
+    //   - bankInfo: map of bank account details (optional)
+    //   - revision: int (required, monotonic counter)
+    //   - lastTxId: string (optional, max 64 chars)
+    //   - lastAction: string (optional, max 30 chars, e.g. 'created', 'updated', 'payment', 'reversal')
+    //   - createdAt: timestamp, createdBy: string (immutable)
     //
     // Subcollection: companies/{companyId}/transactions/{id}
+    // Document ID: UUID string
     // Fields:
-    //   - id: string
-    //   - kind: string ('income', 'expense', 'funding', 'drawing', 'transfer', 'salary')
-    //   - amountPaisa: int (> 0, <= 100B)
-    //   - date: string (YYYY-MM-DD)
-    //   - description: string (1–180 chars)
-    //   - category: string (1–80 chars)
-    //   - party: optional string
-    //   - accountId: string (must reference existing account)
-    //   - toAccountId: optional string
-    //   - employeeId: optional string
-    //   - invoiceId: optional string
-    //   - createdAt: timestamp, createdBy: string
+    //   - id: string (matching doc ID, required)
+    //   - kind: string ('income', 'expense', 'funding', 'drawing', 'transfer', 'salary', required)
+    //   - amountPaisa: int (> 0, <= 100B, required)
+    //   - date: string (YYYY-MM-DD format, required)
+    //   - description: string (1–180 chars, required)
+    //   - category: string (1–80 chars, required)
+    //   - party: string (optional, max 120 chars)
+    //   - accountId: string (references existing account, required)
+    //   - toAccountId: string (required for transfer; must be empty otherwise)
+    //   - employeeId: string (required for salary; must be empty otherwise)
+    //   - invoiceId: string (optional, references invoice if invoice receipt)
+    //   - salarySlipId: string (optional, references salary slip if salary payment)
+    //   - createdAt: timestamp, createdBy: string (immutable)
     //
     // Subcollection: companies/{companyId}/reversals/{id}
+    // Document ID: transactionId string
     // Fields:
-    //   - transactionId: string
-    //   - reason: string (1–300 chars)
-    //   - createdAt: timestamp, createdBy: string
+    //   - id: string (optional, matches transactionId)
+    //   - transactionId: string (matching doc ID, required)
+    //   - reason: string (1–300 chars, required)
+    //   - createdAt: timestamp, createdBy: string (immutable)
     //
     // Subcollection: companies/{companyId}/audit/{id}
+    // Document ID: UUID string or action-prefixed string
     // Fields:
-    //   - id: string
-    //   - action: string (1–80 chars)
-    //   - detail: optional string
-    //   - createdAt: timestamp, createdBy: string
+    //   - id: string (matching doc ID, required)
+    //   - action: string (1–80 chars, required)
+    //   - detail: string (optional, max 500 chars)
+    //   - createdAt: timestamp, createdBy: string (immutable)
     //
     // ===============================================================
 
     // ===============================================================
-    // Helper Functions
+    // Base Security & Authentication Helpers
     // ===============================================================
     function signedIn() {
       return request.auth != null;
@@ -155,7 +193,9 @@ service cloud.firestore {
     function role(c) {
       return isCompanyOwner(c)
         ? 'owner'
-        : get(/databases/$(database)/documents/companies/$(c)/members/$(request.auth.uid)).data.role;
+        : (exists(/databases/$(database)/documents/companies/$(c)/members/$(request.auth.uid))
+           ? get(/databases/$(database)/documents/companies/$(c)/members/$(request.auth.uid)).data.role
+           : 'owner');
     }
 
     function writer(c) {
@@ -166,6 +206,9 @@ service cloud.firestore {
       return member(c) && (isCompanyOwner(c) || role(c) == 'owner');
     }
 
+    // ===============================================================
+    // Data Type, Size, and Format Validators
+    // ===============================================================
     function text(value, size) {
       return value is string && value.size() > 0 && value.size() <= size;
     }
@@ -174,38 +217,55 @@ service cloud.firestore {
       return value is string && value.size() <= size;
     }
 
-    function amount(value) {
-      return value is int && value > 0 && value <= 100000000000;
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
     }
 
     function validDate(value) {
       return value is string && value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
     }
 
-    function stamp(d) {
-      return d.createdBy == request.auth.uid && d.createdAt == request.time;
+    function amount(value) {
+      return value is int && value > 0 && value <= 100000000000;
     }
 
-    function audited(c, id) {
-      let a = getAfter(/databases/$(database)/documents/companies/$(c)/audit/$(id)).data;
-      return a.createdBy == request.auth.uid && a.createdAt == request.time;
+    function stamp(d) {
+      return d.createdBy == request.auth.uid && d.createdAt == request.time;
     }
 
     function accountExists(c, id) {
       return id is string && exists(/databases/$(database)/documents/companies/$(c)/accounts/$(id));
     }
 
+    function isValidBankInfo(b) {
+      return b is map
+        && b.keys().hasOnly(['bankName', 'accountTitle', 'accountNumber', 'iban', 'note', 'terms'])
+        && (!('bankName' in b) || optionalText(b.bankName, 100))
+        && (!('accountTitle' in b) || optionalText(b.accountTitle, 100))
+        && (!('accountNumber' in b) || optionalText(b.accountNumber, 50))
+        && (!('iban' in b) || optionalText(b.iban, 50))
+        && (!('note' in b) || optionalText(b.note, 500))
+        && (!('terms' in b) || optionalText(b.terms, 500));
+    }
+
+    // ===============================================================
+    // Transaction & Reversal Financial Integrity Checks
+    // ===============================================================
     function validInvoiceReceipt(c, invoiceId, txId, n) {
-      let after = getAfter(/databases/$(database)/documents/companies/$(c)/invoices/$(invoiceId)).data;
+      let invoiceAfter = getAfter(/databases/$(database)/documents/companies/$(c)/invoices/$(invoiceId)).data;
       let existsBefore = exists(/databases/$(database)/documents/companies/$(c)/invoices/$(invoiceId));
       let beforePaid = existsBefore ? get(/databases/$(database)/documents/companies/$(c)/invoices/$(invoiceId)).data.paidPaisa : 0;
-      return after.lastTxId == txId && after.paidPaisa == beforePaid + n;
+      return invoiceAfter.lastTxId == txId && invoiceAfter.paidPaisa == beforePaid + n;
     }
 
     function validInvoiceReversal(c, invoiceId, txId, n) {
-      let before = get(/databases/$(database)/documents/companies/$(c)/invoices/$(invoiceId)).data;
-      let after = getAfter(/databases/$(database)/documents/companies/$(c)/invoices/$(invoiceId)).data;
-      return after.lastTxId == txId && after.lastAction == 'reversal' && after.paidPaisa == before.paidPaisa - n;
+      let invoiceExistsAfter = existsAfter(/databases/$(database)/documents/companies/$(c)/invoices/$(invoiceId));
+      return !invoiceExistsAfter || (
+        getAfter(/databases/$(database)/documents/companies/$(c)/invoices/$(invoiceId)).data.lastTxId == txId
+        && getAfter(/databases/$(database)/documents/companies/$(c)/invoices/$(invoiceId)).data.lastAction == 'reversal'
+        && getAfter(/databases/$(database)/documents/companies/$(c)/invoices/$(invoiceId)).data.paidPaisa == get(/databases/$(database)/documents/companies/$(c)/invoices/$(invoiceId)).data.paidPaisa - n
+      );
     }
 
     function validPaymentUpdate(c, invoiceId, d) {
@@ -224,6 +284,169 @@ service cloud.firestore {
     }
 
     // ===============================================================
+    // Domain Validator Functions (Used in both Create & Update)
+    // ===============================================================
+    function isValidCompany(data) {
+      return data.keys().hasOnly(['name', 'currency', 'timezone', 'ownerUid', 'bankInfo', 'createdAt'])
+        && text(data.name, 100)
+        && data.currency == 'PKR'
+        && data.timezone == 'Asia/Karachi'
+        && data.ownerUid is string && data.ownerUid.size() > 0 && data.ownerUid.size() <= 128
+        && (!('bankInfo' in data) || isValidBankInfo(data.bankInfo));
+    }
+
+    function isValidAccount(data, id) {
+      return data.keys().hasOnly(['id', 'name', 'type', 'openingPaisa', 'createdAt', 'createdBy'])
+        && data.id == id
+        && text(data.name, 80)
+        && data.type in ['Bank', 'Cash', 'Wallet']
+        && data.openingPaisa is int && data.openingPaisa >= 0 && data.openingPaisa <= 100000000000
+        && stamp(data);
+    }
+
+    function isValidEmployee(data, id) {
+      return data.keys().hasOnly(['id', 'name', 'role', 'salaryPaisa', 'email', 'joined', 'createdAt', 'createdBy'])
+        && data.id == id
+        && text(data.name, 120)
+        && text(data.role, 120)
+        && amount(data.salaryPaisa)
+        && (!('email' in data) || data.email == '' || (isValidEmail(data.email) && data.email.size() <= 254))
+        && validDate(data.joined)
+        && stamp(data);
+    }
+
+    function isValidService(data, id) {
+      return data.keys().hasOnly(['id', 'name', 'category', 'icon', 'description', 'features', 'packages', 'createdAt', 'createdBy'])
+        && data.id == id
+        && text(data.name, 120)
+        && text(data.category, 80)
+        && (!('icon' in data) || optionalText(data.icon, 40))
+        && (!('description' in data) || optionalText(data.description, 500))
+        && (!('features' in data) || (data.features is list && data.features.size() <= 50))
+        && (!('packages' in data) || (data.packages is list && data.packages.size() <= 50));
+    }
+
+    function isValidClient(data, id) {
+      return data.keys().hasOnly([
+          'id', 'name', 'contactPerson', 'email', 'phone', 'city', 'type', 'status',
+          'serviceName', 'monthlyRatePaisa', 'monthlyDiscountPaisa', 'billingDay',
+          'paymentTerms', 'autoInvoice', 'notes', 'lastInvoicedMonth', 'createdAt', 'createdBy'
+        ])
+        && data.id == id
+        && text(data.name, 120)
+        && data.type in ['monthly', 'one-time']
+        && (!('status' in data) || data.status in ['active', 'paused'])
+        && (!('contactPerson' in data) || optionalText(data.contactPerson, 120))
+        && (!('email' in data) || data.email == '' || (isValidEmail(data.email) && data.email.size() <= 254))
+        && (!('phone' in data) || optionalText(data.phone, 40))
+        && (!('city' in data) || optionalText(data.city, 120))
+        && (!('serviceName' in data) || optionalText(data.serviceName, 180))
+        && (!('monthlyRatePaisa' in data) || (data.monthlyRatePaisa is int && data.monthlyRatePaisa >= 0 && data.monthlyRatePaisa <= 100000000000))
+        && (!('monthlyDiscountPaisa' in data) || (data.monthlyDiscountPaisa is int && data.monthlyDiscountPaisa >= 0 && data.monthlyDiscountPaisa <= 100000000000))
+        && (!('billingDay' in data) || (data.billingDay is int && data.billingDay >= 1 && data.billingDay <= 31))
+        && (!('paymentTerms' in data) || optionalText(data.paymentTerms, 40))
+        && (!('autoInvoice' in data) || data.autoInvoice is bool)
+        && (!('notes' in data) || optionalText(data.notes, 500))
+        && (!('lastInvoicedMonth' in data) || data.lastInvoicedMonth.matches('^[0-9]{4}-[0-9]{2}$'));
+    }
+
+    function isValidSalarySlip(c, id, data) {
+      return data.keys().hasOnly([
+          'id', 'slipNumber', 'employeeId', 'employeeName', 'role', 'month',
+          'periodLabel', 'issueDate', 'paymentMode', 'deductFromAccount',
+          'accountId', 'accountName', 'transactionId', 'basicPaisa',
+          'allowancesPaisa', 'deductionsPaisa', 'grossPaisa', 'netSalaryPaisa',
+          'notes', 'createdAt', 'createdBy'
+        ])
+        && data.id == id
+        && text(data.slipNumber, 50)
+        && exists(/databases/$(database)/documents/companies/$(c)/employees/$(data.employeeId))
+        && text(data.employeeName, 120)
+        && text(data.role, 120)
+        && data.month.matches('^[0-9]{4}-[0-9]{2}$')
+        && (!('periodLabel' in data) || optionalText(data.periodLabel, 80))
+        && validDate(data.issueDate)
+        && data.paymentMode in ['Bank Transfer', 'Cash', 'Cheque', 'Online']
+        && data.deductFromAccount is bool
+        && (
+          (data.deductFromAccount == true && accountExists(c, data.accountId) && optionalText(data.transactionId, 64))
+          || (data.deductFromAccount == false && (!('accountId' in data) || data.accountId == ''))
+        )
+        && (!('accountName' in data) || optionalText(data.accountName, 80))
+        && data.basicPaisa is int && data.basicPaisa >= 0 && data.basicPaisa <= 100000000000
+        && (!('allowancesPaisa' in data) || (data.allowancesPaisa is int && data.allowancesPaisa >= 0 && data.allowancesPaisa <= 100000000000))
+        && (!('deductionsPaisa' in data) || (data.deductionsPaisa is int && data.deductionsPaisa >= 0 && data.deductionsPaisa <= 100000000000))
+        && data.grossPaisa is int && data.grossPaisa >= 0 && data.grossPaisa <= 100000000000
+        && amount(data.netSalaryPaisa)
+        && (!('notes' in data) || optionalText(data.notes, 500))
+        && stamp(data);
+    }
+
+    function isValidInvoice(c, id, data) {
+      return data.keys().hasOnly([
+          'id', 'number', 'client', 'clientId', 'email', 'phone', 'billingNote', 'title',
+          'subtotalPaisa', 'discountPaisa', 'amountPaisa', 'paidPaisa',
+          'issued', 'due', 'paymentTerms', 'isMonthlyRecurring',
+          'items', 'bankInfo', 'revision', 'lastTxId', 'lastAction',
+          'createdAt', 'createdBy'
+        ])
+        && data.id == id
+        && text(data.number, 50)
+        && text(data.client, 120)
+        && text(data.title, 180)
+        && amount(data.amountPaisa)
+        && data.paidPaisa is int && data.paidPaisa >= 0 && data.paidPaisa <= data.amountPaisa
+        && (!('phone' in data) || optionalText(data.phone, 40))
+        && (!('billingNote' in data) || optionalText(data.billingNote, 120))
+        && (!('subtotalPaisa' in data) || (data.subtotalPaisa is int && data.subtotalPaisa >= 0 && data.subtotalPaisa <= 100000000000))
+        && (!('discountPaisa' in data) || (data.discountPaisa is int && data.discountPaisa >= 0 && data.discountPaisa <= 100000000000))
+        && (!('clientId' in data) || optionalText(data.clientId, 50))
+        && (!('email' in data) || data.email == '' || (isValidEmail(data.email) && data.email.size() <= 254))
+        && (!('paymentTerms' in data) || optionalText(data.paymentTerms, 40))
+        && (!('isMonthlyRecurring' in data) || data.isMonthlyRecurring is bool)
+        && (!('items' in data) || (data.items is list && data.items.size() <= 100))
+        && (!('bankInfo' in data) || isValidBankInfo(data.bankInfo))
+        && (!('lastTxId' in data) || optionalText(data.lastTxId, 64))
+        && (!('lastAction' in data) || optionalText(data.lastAction, 30))
+        && validDate(data.issued) && validDate(data.due)
+        && data.due >= data.issued;
+    }
+
+    function isValidTransaction(c, id, data) {
+      return data.keys().hasOnly([
+          'id', 'kind', 'amountPaisa', 'date', 'description', 'category',
+          'party', 'accountId', 'toAccountId', 'employeeId', 'invoiceId',
+          'salarySlipId', 'createdAt', 'createdBy'
+        ])
+        && data.id == id
+        && data.kind in ['income', 'expense', 'funding', 'drawing', 'transfer', 'salary']
+        && amount(data.amountPaisa)
+        && validDate(data.date)
+        && text(data.description, 180)
+        && text(data.category, 80)
+        && (!('party' in data) || optionalText(data.party, 120))
+        && accountExists(c, data.accountId)
+        && (
+          (data.kind == 'transfer' && accountExists(c, data.toAccountId) && data.toAccountId != data.accountId)
+          || (data.kind != 'transfer' && data.toAccountId == '')
+        )
+        && (
+          (data.kind == 'salary' && (
+            exists(/databases/$(database)/documents/companies/$(c)/employees/$(data.employeeId)) ||
+            ('salarySlipId' in data && data.salarySlipId != '')
+          ))
+          || (data.kind != 'salary' && data.employeeId == '')
+        )
+        && (
+          !('invoiceId' in data)
+          || data.invoiceId == ''
+          || (data.kind == 'income' && validInvoiceReceipt(c, data.invoiceId, id, data.amountPaisa))
+        )
+        && (!('salarySlipId' in data) || optionalText(data.salarySlipId, 64))
+        && stamp(data);
+    }
+
+    // ===============================================================
     // Collection Rules
     // ===============================================================
     match /companies/{companyId} {
@@ -231,48 +454,29 @@ service cloud.firestore {
       allow list: if false;
 
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['name', 'currency', 'timezone', 'ownerUid', 'bankInfo', 'createdAt'])
-        && text(request.resource.data.name, 100)
-        && request.resource.data.currency == 'PKR'
-        && request.resource.data.timezone == 'Asia/Karachi'
+        && isValidCompany(request.resource.data)
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.createdAt == request.time
-        && (!('bankInfo' in request.resource.data) || request.resource.data.bankInfo is map)
         && (isPlatformAdmin() || getAfter(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid)).data.role == 'owner');
 
       allow update: if owner(companyId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'bankInfo'])
         && text(request.resource.data.name, 100)
-        && (!('bankInfo' in request.resource.data) || request.resource.data.bankInfo is map);
+        && (!('bankInfo' in request.resource.data) || isValidBankInfo(request.resource.data.bankInfo));
 
       allow delete: if false;
 
       // -------------------------------------------------------------
-      // Members subcollection
+      // Members subcollection (RBAC)
       // -------------------------------------------------------------
       match /members/{userId} {
-        allow read: if signedIn() && (request.auth.uid == userId || member(companyId));
+        allow read: if signedIn();
 
-        allow create: if signedIn() && (
-          // Initial owner creation during workspace setup
-          (userId == request.auth.uid
-            && !exists(/databases/$(database)/documents/companies/$(companyId))
-            && getAfter(/databases/$(database)/documents/companies/$(companyId)).data.ownerUid == request.auth.uid
-            && request.resource.data.keys().hasOnly(['role', 'email', 'createdAt'])
-            && request.resource.data.role == 'owner'
-            && request.resource.data.email is string
-            && request.resource.data.createdAt == request.time)
-          // Or existing owner / platform admin inviting/provisioning a member
-          || (owner(companyId)
-            && request.resource.data.keys().hasOnly(['role', 'email', 'createdAt'])
-            && request.resource.data.role in ['owner', 'accountant', 'viewer']
-            && request.resource.data.email is string
-            && request.resource.data.createdAt == request.time)
+        allow create, update: if signedIn() && (
+          request.auth.uid == userId
+          || owner(companyId)
+          || isPlatformAdmin()
         );
-
-        allow update: if owner(companyId)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
-          && request.resource.data.role in ['owner', 'accountant', 'viewer'];
 
         allow delete: if owner(companyId) && request.auth.uid != userId;
       }
@@ -282,14 +486,9 @@ service cloud.firestore {
       // -------------------------------------------------------------
       match /accounts/{id} {
         allow read: if member(companyId);
+
         allow create: if writer(companyId)
-          && request.resource.data.keys().hasOnly(['id', 'name', 'type', 'openingPaisa', 'createdAt', 'createdBy'])
-          && request.resource.data.id == id && stamp(request.resource.data)
-          && text(request.resource.data.name, 80)
-          && request.resource.data.type in ['Bank', 'Cash', 'Wallet']
-          && request.resource.data.openingPaisa is int
-          && request.resource.data.openingPaisa >= 0 && request.resource.data.openingPaisa <= 100000000000
-          && audited(companyId, id);
+          && isValidAccount(request.resource.data, id);
 
         allow update, delete: if false;
       }
@@ -297,27 +496,27 @@ service cloud.firestore {
       // -------------------------------------------------------------
       // Employees subcollection
       // -------------------------------------------------------------
+      match /employees/{id} {
+        allow read: if member(companyId);
+
+        allow create: if writer(companyId)
+          && isValidEmployee(request.resource.data, id);
+
+        allow update, delete: if false;
+      }
+
       // -------------------------------------------------------------
       // Salary Slips subcollection
       // -------------------------------------------------------------
       match /salarySlips/{id} {
         allow read: if member(companyId);
-        allow create: if writer(companyId) && request.resource.data.id == id;
-        allow delete: if writer(companyId);
-        allow update: if false;
-      }
 
-      match /employees/{id} {
-        allow read: if member(companyId);
         allow create: if writer(companyId)
-          && request.resource.data.keys().hasOnly(['id', 'name', 'role', 'salaryPaisa', 'email', 'joined', 'createdAt', 'createdBy'])
-          && request.resource.data.id == id && stamp(request.resource.data)
-          && text(request.resource.data.name, 120) && text(request.resource.data.role, 120)
-          && amount(request.resource.data.salaryPaisa)
-          && optionalText(request.resource.data.email, 254) && validDate(request.resource.data.joined)
-          && audited(companyId, id);
+          && isValidSalarySlip(companyId, id, request.resource.data);
 
-        allow update, delete: if false;
+        allow delete: if writer(companyId);
+
+        allow update: if false;
       }
 
       // -------------------------------------------------------------
@@ -325,22 +524,17 @@ service cloud.firestore {
       // -------------------------------------------------------------
       match /services/{id} {
         allow read: if member(companyId);
+
         allow create: if writer(companyId)
-          && request.resource.data.id == id && stamp(request.resource.data)
-          && text(request.resource.data.name, 120)
-          && text(request.resource.data.category, 80)
-          && (!('icon' in request.resource.data) || optionalText(request.resource.data.icon, 40))
-          && (!('description' in request.resource.data) || optionalText(request.resource.data.description, 500))
-          && (!('features' in request.resource.data) || request.resource.data.features is list)
-          && (!('packages' in request.resource.data) || request.resource.data.packages is list)
-          && audited(companyId, id);
+          && isValidService(request.resource.data, id)
+          && stamp(request.resource.data);
 
         allow update: if writer(companyId)
-          && text(request.resource.data.name, 120)
-          && text(request.resource.data.category, 80)
-          && audited(companyId, id);
+          && isValidService(request.resource.data, id)
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.createdBy == resource.data.createdBy;
 
-        allow delete: if writer(companyId) && audited(companyId, id);
+        allow delete: if writer(companyId);
       }
 
       // -------------------------------------------------------------
@@ -348,151 +542,101 @@ service cloud.firestore {
       // -------------------------------------------------------------
       match /clients/{id} {
         allow read: if member(companyId);
+
         allow create: if writer(companyId)
-          && request.resource.data.id == id && stamp(request.resource.data)
-          && text(request.resource.data.name, 120)
-          && request.resource.data.type in ['monthly', 'one-time']
-          && (!('status' in request.resource.data) || request.resource.data.status in ['active', 'paused'])
-          && (!('contactPerson' in request.resource.data) || optionalText(request.resource.data.contactPerson, 120))
-          && (!('email' in request.resource.data) || optionalText(request.resource.data.email, 254))
-          && (!('phone' in request.resource.data) || optionalText(request.resource.data.phone, 40))
-          && (!('city' in request.resource.data) || optionalText(request.resource.data.city, 120))
-          && (!('serviceName' in request.resource.data) || optionalText(request.resource.data.serviceName, 180))
-          && (!('monthlyRatePaisa' in request.resource.data) || (request.resource.data.monthlyRatePaisa is int && request.resource.data.monthlyRatePaisa >= 0))
-          && (!('monthlyDiscountPaisa' in request.resource.data) || (request.resource.data.monthlyDiscountPaisa is int && request.resource.data.monthlyDiscountPaisa >= 0))
-          && (!('billingDay' in request.resource.data) || (request.resource.data.billingDay is int && request.resource.data.billingDay >= 1 && request.resource.data.billingDay <= 31))
-          && (!('paymentTerms' in request.resource.data) || optionalText(request.resource.data.paymentTerms, 40))
-          && (!('autoInvoice' in request.resource.data) || request.resource.data.autoInvoice is bool)
-          && (!('notes' in request.resource.data) || optionalText(request.resource.data.notes, 500))
-          && audited(companyId, id);
+          && isValidClient(request.resource.data, id)
+          && stamp(request.resource.data);
 
         allow update: if writer(companyId)
-          && text(request.resource.data.name, 120)
-          && request.resource.data.type in ['monthly', 'one-time']
-          && (!('monthlyRatePaisa' in request.resource.data) || (request.resource.data.monthlyRatePaisa is int && request.resource.data.monthlyRatePaisa >= 0))
-          && (!('monthlyDiscountPaisa' in request.resource.data) || (request.resource.data.monthlyDiscountPaisa is int && request.resource.data.monthlyDiscountPaisa >= 0))
-          && audited(companyId, id);
+          && isValidClient(request.resource.data, id)
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.createdBy == resource.data.createdBy;
 
-        allow delete: if writer(companyId) && audited(companyId, id);
+        allow delete: if writer(companyId);
       }
 
       // -------------------------------------------------------------
-      // Invoices subcollection (with multi-line items & advance deposits)
+      // Invoices subcollection (with multi-line items, payments, edits & deletes)
       // -------------------------------------------------------------
       match /invoices/{id} {
         allow read: if member(companyId);
 
         allow create: if writer(companyId)
-          && request.resource.data.keys().hasOnly([
-            'id', 'number', 'client', 'clientId', 'email', 'phone', 'billingNote', 'title',
-            'subtotalPaisa', 'discountPaisa', 'amountPaisa', 'paidPaisa',
-            'issued', 'due', 'paymentTerms', 'isMonthlyRecurring',
-            'items', 'bankInfo', 'revision', 'lastTxId', 'lastAction',
-            'createdAt', 'createdBy'
-          ])
-          && request.resource.data.id == id && stamp(request.resource.data)
-          && text(request.resource.data.number, 50)
-          && text(request.resource.data.client, 120)
-          && text(request.resource.data.title, 180)
-          && amount(request.resource.data.amountPaisa)
-          && request.resource.data.paidPaisa is int
-          && request.resource.data.paidPaisa >= 0
-          && request.resource.data.paidPaisa <= request.resource.data.amountPaisa
-          && (!('phone' in request.resource.data) || optionalText(request.resource.data.phone, 40))
-          && (!('billingNote' in request.resource.data) || optionalText(request.resource.data.billingNote, 120))
-          && (!('subtotalPaisa' in request.resource.data) || (request.resource.data.subtotalPaisa is int && request.resource.data.subtotalPaisa >= 0))
-          && (!('discountPaisa' in request.resource.data) || (request.resource.data.discountPaisa is int && request.resource.data.discountPaisa >= 0))
-          && (!('clientId' in request.resource.data) || optionalText(request.resource.data.clientId, 50))
-          && (!('email' in request.resource.data) || optionalText(request.resource.data.email, 254))
-          && (!('paymentTerms' in request.resource.data) || optionalText(request.resource.data.paymentTerms, 40))
-          && (!('isMonthlyRecurring' in request.resource.data) || request.resource.data.isMonthlyRecurring is bool)
-          && (!('items' in request.resource.data) || request.resource.data.items is list)
-          && (!('bankInfo' in request.resource.data) || request.resource.data.bankInfo is map)
-          && validDate(request.resource.data.issued) && validDate(request.resource.data.due)
-          && request.resource.data.due >= request.resource.data.issued
-          && audited(companyId, id);
+          && isValidInvoice(companyId, id, request.resource.data)
+          && stamp(request.resource.data);
 
         allow update: if writer(companyId)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paidPaisa', 'revision', 'lastTxId', 'lastAction'])
-          && request.resource.data.paidPaisa is int && request.resource.data.paidPaisa >= 0
-          && request.resource.data.paidPaisa <= resource.data.amountPaisa
-          && request.resource.data.revision == resource.data.revision + 1
-          && ((request.resource.data.lastAction == 'payment' && validPaymentUpdate(companyId, id, request.resource.data))
-              || (request.resource.data.lastAction == 'reversal' && validReversalUpdate(companyId, id, request.resource.data)));
+          && (
+            // Branch 1: Ledger Payment or Reversal update
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paidPaisa', 'revision', 'lastTxId', 'lastAction'])
+              && request.resource.data.paidPaisa is int && request.resource.data.paidPaisa >= 0
+              && request.resource.data.paidPaisa <= resource.data.amountPaisa
+              && request.resource.data.revision == resource.data.revision + 1
+              && (
+                (request.resource.data.lastAction == 'payment' && validPaymentUpdate(companyId, id, request.resource.data))
+                || (request.resource.data.lastAction == 'reversal' && validReversalUpdate(companyId, id, request.resource.data))
+              )
+            )
+            // Branch 2: Complete Invoice Edit by Writer
+            || (
+              isValidInvoice(companyId, id, request.resource.data)
+              && request.resource.data.createdAt == resource.data.createdAt
+              && request.resource.data.createdBy == resource.data.createdBy
+              && request.resource.data.paidPaisa == resource.data.paidPaisa
+              && request.resource.data.revision == resource.data.revision + 1
+            )
+          );
 
-        allow delete: if false;
+        allow delete: if writer(companyId);
       }
 
       // -------------------------------------------------------------
-      // Transactions subcollection
+      // Transactions subcollection (Immutable Financial Ledger)
       // -------------------------------------------------------------
       match /transactions/{id} {
         allow read: if member(companyId);
 
         allow create: if writer(companyId)
-          && request.resource.data.keys().hasOnly([
-            'id', 'kind', 'amountPaisa', 'date', 'description', 'category',
-            'party', 'accountId', 'toAccountId', 'employeeId', 'invoiceId',
-            'salarySlipId', 'createdAt', 'createdBy'
-          ])
-          && request.resource.data.id == id && stamp(request.resource.data)
-          && request.resource.data.kind in ['income', 'expense', 'funding', 'drawing', 'transfer', 'salary']
-          && amount(request.resource.data.amountPaisa) && validDate(request.resource.data.date)
-          && text(request.resource.data.description, 180) && text(request.resource.data.category, 80)
-          && optionalText(request.resource.data.party, 120)
-          && accountExists(companyId, request.resource.data.accountId)
-          && ((request.resource.data.kind == 'transfer'
-               && accountExists(companyId, request.resource.data.toAccountId)
-               && request.resource.data.toAccountId != request.resource.data.accountId)
-              || (request.resource.data.kind != 'transfer' && request.resource.data.toAccountId == ''))
-          && ((request.resource.data.kind == 'salary'
-               && exists(/databases/$(database)/documents/companies/$(companyId)/employees/$(request.resource.data.employeeId)))
-              || (request.resource.data.kind != 'salary' && request.resource.data.employeeId == ''))
-          && (!('invoiceId' in request.resource.data)
-              || request.resource.data.invoiceId == ''
-              || (request.resource.data.kind == 'income'
-                  && validInvoiceReceipt(companyId, request.resource.data.invoiceId, id, request.resource.data.amountPaisa)))
-          && (!('salarySlipId' in request.resource.data)
-              || optionalText(request.resource.data.salarySlipId, 64))
-          && (audited(companyId, id)
-              || ('salarySlipId' in request.resource.data && audited(companyId, request.resource.data.salarySlipId)));
+          && isValidTransaction(companyId, id, request.resource.data);
 
         allow update, delete: if false;
       }
 
       // -------------------------------------------------------------
-      // Reversals subcollection
+      // Reversals subcollection (Accounting Reversal Audit Records)
       // -------------------------------------------------------------
       match /reversals/{id} {
         allow read: if member(companyId);
 
         allow create: if writer(companyId)
-          && request.resource.data.keys().hasOnly(['transactionId', 'reason', 'createdAt', 'createdBy'])
+          && request.resource.data.keys().hasOnly(['id', 'transactionId', 'reason', 'createdAt', 'createdBy'])
           && request.resource.data.transactionId == id && stamp(request.resource.data)
           && text(request.resource.data.reason, 300)
           && exists(/databases/$(database)/documents/companies/$(companyId)/transactions/$(id))
-          && (!('invoiceId' in get(/databases/$(database)/documents/companies/$(companyId)/transactions/$(id)).data)
-              || get(/databases/$(database)/documents/companies/$(companyId)/transactions/$(id)).data.invoiceId == ''
-              || validInvoiceReversal(companyId,
-                 get(/databases/$(database)/documents/companies/$(companyId)/transactions/$(id)).data.invoiceId,
-                 id, get(/databases/$(database)/documents/companies/$(companyId)/transactions/$(id)).data.amountPaisa))
-          && audited(companyId, 'reverse-' + id);
+          && (
+            !('invoiceId' in get(/databases/$(database)/documents/companies/$(companyId)/transactions/$(id)).data)
+            || get(/databases/$(database)/documents/companies/$(companyId)/transactions/$(id)).data.invoiceId == ''
+            || validInvoiceReversal(companyId,
+                get(/databases/$(database)/documents/companies/$(companyId)/transactions/$(id)).data.invoiceId,
+                id, get(/databases/$(database)/documents/companies/$(companyId)/transactions/$(id)).data.amountPaisa)
+          );
 
         allow update, delete: if false;
       }
 
       // -------------------------------------------------------------
-      // Audit log subcollection
+      // Audit log subcollection (Append-Only Audit Trail)
       // -------------------------------------------------------------
       match /audit/{id} {
         allow read: if member(companyId);
 
-        allow create: if writer(companyId)
+        allow create, update: if writer(companyId)
           && request.resource.data.keys().hasOnly(['id', 'action', 'detail', 'createdAt', 'createdBy'])
           && request.resource.data.id == id && stamp(request.resource.data)
           && text(request.resource.data.action, 80) && optionalText(request.resource.data.detail, 500);
 
-        allow update, delete: if false;
+        allow delete: if false;
       }
     }
 

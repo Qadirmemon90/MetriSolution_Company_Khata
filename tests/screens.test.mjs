@@ -88,6 +88,28 @@ test('all screens, services, invoice generator and portal authentication lock re
   assert.ok(invoiceModalHtml.includes('AbdulQadir'), 'Account title in dynamic invoice');
   assert.ok(invoiceModalHtml.includes('0891302212516'), 'Account number in dynamic invoice');
   assert.ok(invoiceModalHtml.includes('Invoice Number (#0230)'), 'Dynamic verification note with #0230');
+  assert.ok(invoiceModalHtml.includes('data-action="edit-invoice"'), 'Edit invoice button in modal');
+  assert.ok(invoiceModalHtml.includes('data-action="delete-invoice"'), 'Delete invoice button in modal');
+
+  // Verify Invoices Screen has Edit and Delete row buttons
+  location.hash = '#invoices';
+  winListeners.hashchange();
+  const invoicesHtml = nodes.get('#app').innerHTML;
+  assert.ok(invoicesHtml.includes('data-action="edit-invoice"'), 'Edit invoice action in table row');
+  assert.ok(invoicesHtml.includes('data-action="delete-invoice"'), 'Delete invoice action in table row');
+
+  // Verify Edit Invoice Modal
+  await docListeners.click({ target: { closest: s => s === '[data-action]' ? { dataset: { action: 'edit-invoice', id: 'inv-0230' } } : null } });
+  const editModalHtml = nodes.get('#modal-root').innerHTML;
+  assert.ok(editModalHtml.includes('Edit Invoice #0230'), 'Edit invoice modal title rendered');
+  assert.ok(editModalHtml.includes('Update Invoice'), 'Update Invoice submit button rendered');
+  assert.ok(editModalHtml.includes('Yelo Beta'), 'Client name prefilled in edit invoice modal');
+
+  // Verify Delete Invoice Confirmation Modal
+  await docListeners.click({ target: { closest: s => s === '[data-action]' ? { dataset: { action: 'delete-invoice', id: 'inv-0230' } } : null } });
+  const deleteModalHtml = nodes.get('#modal-root').innerHTML;
+  assert.ok(deleteModalHtml.includes('Delete Invoice #0230?'), 'Delete confirmation prompt rendered');
+  assert.ok(deleteModalHtml.includes('confirm-delete-invoice'), 'Confirm delete button rendered');
 
   // Verify Portal Lock (Without login, portal cannot be accessed)
   data.delete('metri.session');
