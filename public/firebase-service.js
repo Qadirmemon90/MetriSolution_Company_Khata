@@ -55,7 +55,7 @@ export class FirebaseStore {
     const initial=[new Promise((resolve,reject)=>{let first=true;this.unsubs.push(f.onSnapshot(f.doc(this.db,'companies',this.id),snap=>{this.state.company={...snap.data()};this.notify();if(first){first=false;resolve();}},e=>{if(first)reject(e);else this.onError?.(e);}));})];
     for(const collection of ['accounts','transactions','reversals','invoices','employees','audit','services','clients','salarySlips']){
       initial.push(new Promise((resolve,reject)=>{let first=true;this.unsubs.push(f.onSnapshot(f.collection(this.db,'companies',this.id,collection),snap=>{
-        const mapped = snap.docs.map(d=>{const data=d.data();return {...data,id:d.id,...(data.createdAt?.toDate?{createdAt:data.createdAt.toDate().toISOString()}:{})};});
+        const mapped = snap.docs.map(d=>{const data=d.data();return {...data,id:d.id,...(data.createdAt?.toDate?{createdAt:data.createdAt.toDate().toISOString()}:{})};}).sort((a,b)=>(a.createdAt||'').localeCompare(b.createdAt||'')); // oldest first; Firestore returns random ID order
         // The standard catalogue stays visible next to services added by the company.
         this.state[collection]=collection==='services'?[...structuredClone(DEFAULT_SERVICES).filter(d=>!mapped.some(m=>m.id===d.id)),...mapped]:mapped;
         if(collection==='audit')this.state.audit.sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));

@@ -486,7 +486,8 @@ export function monthlyInvoicesDue(state, month, automatic = false) {
       amountPaisa: rate - discount,
       paidPaisa: 0,
       issued,
-      due: addDays(issued, termDays(paymentTerms)),
+      // A bill created late in its month must not be overdue on arrival.
+      due: addDays(issued.slice(0, 7) === today().slice(0, 7) ? today() : issued, termDays(paymentTerms)),
       paymentTerms,
       ...currencyField(client.currency),
       isMonthlyRecurring: true,
