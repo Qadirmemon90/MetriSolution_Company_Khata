@@ -27,6 +27,15 @@ export function currenciesInUse(state) {
   }
   return CURRENCIES.filter(c => used.has(c));
 }
+export function validateCurrency(record) {
+  if (!CURRENCIES.includes(currencyOf(record))) throw new Error('Choose a supported currency: ' + CURRENCIES.join(', ') + '.');
+}
+// Totals per currency. Amounts in different currencies are never added together.
+export function totalsByCurrency(records, value, code = currencyOf) {
+  const totals = {};
+  for (const r of records) totals[code(r)] = (totals[code(r)] || 0) + value(r);
+  return CURRENCIES.filter(c => c in totals).map(c => [c, totals[c]]);
+}
 // Amount an invoice receipt settles, in the invoice's own currency.
 export const settledPaisa = t => t.invoicePaisa ?? t.amountPaisa;
 // Amount a transfer adds to the destination account, in that account's currency.
@@ -35,6 +44,19 @@ export function nextInvoiceNumber(invoices) {
   const highest = (invoices || []).reduce((max, i) => /^\d{1,9}$/.test(i.number) ? Math.max(max, Number(i.number)) : max, 230);
   return '0' + (highest + 1);
 }
+export function nextSlipNumber(slips, month) {
+  const prefix = `MS-PAY-${month.replace('-', '')}-`;
+  const highest = (slips || []).reduce((max, s) => {
+    const n = s.slipNumber?.startsWith(prefix) ? Number(s.slipNumber.slice(prefix.length)) : 0;
+    return Number.isSafeInteger(n) ? Math.max(max, n) : max;
+  }, 0);
+  return prefix + String(highest + 1).padStart(3, '0');
+}
+// "Net 30" means due in 30 days. Terms without a number of days use the standard 15.
+export function termDays(terms) {
+  const days = Number(/\bnet\s*(\d{1,3})\b/i.exec(terms || '')?.[1]);
+  return days > 0 && days <= 365 ? days : 15;
+}
 
 export const DEFAULT_BANK_INFO = {
   bankName: 'United Bank Limited',
@@ -42,8 +64,15 @@ export const DEFAULT_BANK_INFO = {
   accountNumber: '0891302212516',
   iban: 'PK98UNIL010900030221251',
   note: 'Please share a screenshot of the transaction or mention the Invoice Number (#0230) in the payment reference for quick verification.',
-  terms: 'Payment is due within 15 days. A late fee of 1.5% per month will be applied to all overdue balances.'
+  terms: 'Payment is due by the date shown above. A late fee of 1.5% per month will be applied to all overdue balances.'
 };
+
+// Bank details printed on an invoice: its own, else the company's, else the built-in profile.
+// Details are used as one set, so an account number is never paired with another bank's name.
+export function invoiceBank(invoice, company) {
+  const filled = b => b && ['bankName', 'accountTitle', 'accountNumber', 'iban'].some(k => b[k]?.trim());
+  return filled(invoice?.bankInfo) ? invoice.bankInfo : filled(company?.bankInfo) ? company.bankInfo : DEFAULT_BANK_INFO;
+}
 
 export function formatInvoiceNote(noteTemplate, invoiceNumber) {
   const numStr = invoiceNumber ? `#${invoiceNumber}` : '#0230';
@@ -65,7 +94,7 @@ export function toPaisa(value) {
   if (!Number.isSafeInteger(n) || n<=0 || n>100000000000) throw new Error('Amount must be between 0.01 and 1 billion.');
   return n;
 }
-export const money = (paisa, compact=false) => new Intl.NumberFormat('en-PK',{maximumFractionDigits:compact?1:2,minimumFractionDigits:0,...(compact?{notation:'compact'}:{})}).format((paisa||0)/100);
+export const money = (paisa, compact=false) => new Intl.NumberFormat('en-PK',{maximumFractionDigits:compact?1:2,minimumFractionDigits:!compact&&(paisa||0)%100?2:0,...(compact?{notation:'compact'}:{})}).format((paisa||0)/100);
 export const fullMoney = (paisa, currency=BASE_CURRENCY) => `${currency} ${money(paisa)}`;
 export const activeTransactions = state => state.transactions.filter(t=>!state.reversals.some(r=>r.transactionId===t.id));
 export function balances(state) {
@@ -89,11 +118,26 @@ export function summary(state,period='month',reference=today(),currency=BASE_CUR
   const tx=activeTransactions(state).filter(t=>accountCurrency(state,t.accountId)===currency&&inPeriod(t,period,reference));
   const byAccount=balances(state);
   const sum=kinds=>tx.filter(t=>kinds.includes(t.kind)).reduce((a,t)=>a+t.amountPaisa,0);
+  // Transfers to or from another currency change this currency's cash without being income or expense.
+  const exchanged=activeTransactions(state).filter(t=>t.kind==='transfer'&&inPeriod(t,period,reference)&&accountCurrency(state,t.accountId)!==accountCurrency(state,t.toAccountId));
+  const exchangeOut=exchanged.filter(t=>accountCurrency(state,t.accountId)===currency).reduce((a,t)=>a+t.amountPaisa,0);
+  const exchangeIn=exchanged.filter(t=>accountCurrency(state,t.toAccountId)===currency).reduce((a,t)=>a+receivedPaisa(t),0);
   const income=sum(['income']),expenses=sum(['expense','salary']);
-  return {income,expenses,surplus:income-expenses,funding:sum(['funding']),drawings:sum(['drawing']),balance:state.accounts.filter(a=>currencyOf(a)===currency).reduce((sum,a)=>sum+(byAccount[a.id]||0),0),receivables:state.invoices.filter(i=>currencyOf(i)===currency).reduce((a,i)=>a+i.amountPaisa-i.paidPaisa,0),transactions:tx.length};
+  return {income,expenses,exchangeIn,exchangeOut,surplus:income-expenses,funding:sum(['funding']),drawings:sum(['drawing']),balance:state.accounts.filter(a=>currencyOf(a)===currency).reduce((sum,a)=>sum+(byAccount[a.id]||0),0),receivables:state.invoices.filter(i=>currencyOf(i)===currency).reduce((a,i)=>a+i.amountPaisa-i.paidPaisa,0),transactions:tx.length};
 }
 export function validateDate(date) {
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date+'T12:00:00Z')) || new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date) throw new Error('Choose a valid date.');
+}
+export function validateAccount(a) {
+  if(!a.name?.trim()||a.name.length>80) throw new Error('Enter an account name (1–80 characters).');
+  if(!['Bank','Cash','Wallet'].includes(a.type)) throw new Error('Choose an account type.');
+  if(!Number.isSafeInteger(a.openingPaisa)||a.openingPaisa<0||a.openingPaisa>100000000000) throw new Error('Enter a valid opening balance.');
+  validateCurrency(a);
+}
+export function validateEmployee(p) {
+  if(!p.name?.trim()||p.name.length>120||!p.role?.trim()||p.role.length>120) throw new Error('Enter a name and role (1–120 characters each).');
+  if(!Number.isSafeInteger(p.salaryPaisa)||p.salaryPaisa<=0||p.salaryPaisa>100000000000) throw new Error('Enter a valid monthly salary.');
+  validateCurrency(p);
 }
 export function validateTransaction(t,state) {
   if(!KINDS.includes(t.kind)) throw new Error('Choose a transaction type.');
@@ -113,6 +157,7 @@ export function validateTransaction(t,state) {
   if(t.kind==='transfer'&&accountCurrency(state,t.accountId)!==accountCurrency(state,t.toAccountId)) {
     if(!Number.isSafeInteger(t.toAmountPaisa)||t.toAmountPaisa<=0||t.toAmountPaisa>100000000000) throw new Error(`Enter the amount received in ${accountCurrency(state,t.toAccountId)}.`);
   }
+  else if(t.toAmountPaisa!==undefined) throw new Error('A received amount applies only to transfers between currencies.');
   if(t.invoiceId && (!state.invoices.some(i=>i.id===t.invoiceId)||t.kind!=='income')) throw new Error('Invalid invoice receipt.');
   return t;
 }
@@ -133,6 +178,7 @@ export function validateInvoice(i) {
   if(!i.client?.trim()||i.client.length>120||!i.title?.trim()||i.title.length>180) throw new Error('Add a client and invoice description.');
   if(!Number.isSafeInteger(i.amountPaisa)||i.amountPaisa<=0||i.amountPaisa>100000000000) throw new Error('Enter a valid invoice total.');
   if(i.discountPaisa !== undefined && (!Number.isSafeInteger(i.discountPaisa) || i.discountPaisa < 0)) throw new Error('Enter a valid discount amount.');
+  validateCurrency(i);
   validateDate(i.issued); validateDate(i.due);
   if(i.due<i.issued) throw new Error('Due date cannot be before issue date.');
   return i;
@@ -142,7 +188,9 @@ export function validateClient(c) {
   if(!['monthly','one-time'].includes(c.type)) throw new Error('Choose engagement type: Monthly Retainer or One-Time Project.');
   if(c.type==='monthly'){
     if(!Number.isSafeInteger(c.monthlyRatePaisa)||c.monthlyRatePaisa<=0||c.monthlyRatePaisa>100000000000) throw new Error('Enter a valid monthly fee.');
+    if((c.monthlyDiscountPaisa||0)>=c.monthlyRatePaisa) throw new Error('The monthly discount must be less than the monthly fee.');
   }
+  validateCurrency(c);
   return c;
 }
 export function invoiceStatus(i,reference=today()) { return i.paidPaisa===i.amountPaisa?'Paid':i.due<reference?'Overdue':i.paidPaisa>0?'Partial':'Unpaid'; }
@@ -173,10 +221,11 @@ export function formatMonthYear(monthStr) {
   return new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(d);
 }
 
+const SUBUNITS = { PKR: 'Paisa', USD: 'Cents', GBP: 'Pence', EUR: 'Cents', AED: 'Fils', SAR: 'Halalas' };
 export function amountInWords(paisa, currency = BASE_CURRENCY) {
-  const amount = Math.floor((paisa || 0) / 100);
+  const amount = Math.floor((paisa || 0) / 100), fraction = (paisa || 0) % 100;
   const unit = CURRENCY_WORDS[currency] || currency;
-  if (amount === 0) return currency === BASE_CURRENCY ? 'Zero Rupees Only' : `Zero ${unit} Only`;
+  if (amount === 0 && !fraction) return currency === BASE_CURRENCY ? 'Zero Rupees Only' : `Zero ${unit} Only`;
   if (amount < 0) return 'Negative Amount';
 
   const units = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
@@ -222,7 +271,8 @@ export function amountInWords(paisa, currency = BASE_CURRENCY) {
     parts.push(convertSection(remaining));
   }
 
-  return parts.join(' ').trim() + ` ${unit} Only`;
+  const words = `${parts.join(' ').trim() || 'Zero'} ${unit}`;
+  return fraction ? `${words} and ${convertSection(fraction)} ${SUBUNITS[currency] || 'Hundredths'} Only` : `${words} Only`;
 }
 
 export function validateSalarySlip(slip, state) {
@@ -236,9 +286,12 @@ export function validateSalarySlip(slip, state) {
   if (!Number.isSafeInteger(slip.basicPaisa) || slip.basicPaisa < 0) {
     throw new Error('Basic salary must be a non-negative amount.');
   }
-  if (slip.netSalaryPaisa !== undefined && (!Number.isSafeInteger(slip.netSalaryPaisa) || slip.netSalaryPaisa < 0)) {
-    throw new Error('Net payable salary must be a non-negative amount.');
+  if (slip.netSalaryPaisa !== undefined && (!Number.isSafeInteger(slip.netSalaryPaisa) || slip.netSalaryPaisa <= 0)) {
+    throw new Error('Net payable salary must be greater than 0.');
   }
+  validateCurrency(slip);
+  const salaryCurrency = currencyOf(state.employees.find(e => e.id === slip.employeeId));
+  if (currencyOf(slip) !== salaryCurrency) throw new Error(`This team member is paid in ${salaryCurrency}.`);
   if (slip.deductFromAccount) {
     if (!slip.accountId || !state.accounts.some(a => a.id === slip.accountId)) {
       throw new Error('Choose an account to deduct this salary from.');
