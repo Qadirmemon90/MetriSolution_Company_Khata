@@ -392,7 +392,8 @@ table.plain .total td { font-weight: 700; }
 .login.enter .login-aside p { animation: rise .8s .25s var(--ease) backwards; }
 .modal-overlay.enter { animation: fade .18s; }
 .modal-overlay.enter .modal { animation: rise .25s var(--ease); }
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: .35s; }
+/* Theme change: motion.js opens the new theme over the old one, so the default crossfade is off. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

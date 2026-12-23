@@ -145,7 +145,13 @@ export function leave(el){
   ghost.querySelector('.modal')?.animate([{transform:'none'},{transform:'translateY(14px)'}],{duration:200,easing:'ease-in',fill:'forwards'});
   ghost.animate([{opacity:1},{opacity:0}],{duration:200,easing:'ease-in',fill:'forwards'}).finished.finally(()=>ghost.remove());
 }
-export function crossfade(change){
-  if(motionAllowed()&&document.startViewTransition) document.startViewTransition(change);
-  else change();
+// The new theme opens as a circle from the bottom right corner until it covers the top left one.
+// Browsers without view transitions switch at once.
+export function revealTheme(change){
+  if(!motionAllowed()||!document.startViewTransition) return change();
+  const x=innerWidth, y=innerHeight, corner=`${x}px ${y}px`;
+  document.startViewTransition(change).ready.then(()=>document.documentElement.animate(
+    {clipPath:[`circle(0 at ${corner})`,`circle(${Math.ceil(Math.hypot(x,y))}px at ${corner})`]},
+    {duration:850,easing:'cubic-bezier(.45,0,.2,1)',pseudoElement:'::view-transition-new(root)'}
+  )).catch(()=>{}); // a second click skips the animation; the theme has changed anyway
 }
