@@ -216,10 +216,13 @@ function render(){
   const view=[period,viewCurrency,kindFilter,accountFilter,showReversed,serviceFilter,clientFilter].join();
   const waiting=page!=='login'&&store.pending;
   document.title=`${page==='login'?'Sign in':PAGES[page][1]} · MetriSolution Khata`;
-  if(waiting) app.innerHTML=`<div class="boot"><img src="./assets/metrisolution-mark-clear.png" alt=""><p>Connecting to your workspace…</p></div>`;
+  const boot=app.querySelector?.('.boot');
+  // index.html already shows the loading screen; replacing it would restart its animation.
+  if(waiting){ if(!boot) app.innerHTML=`<div class="boot"><div class="boot-mark"><img src="./assets/metrisolution-mark-clear.png" alt=""><img src="./assets/metrisolution-mark-clear.png" alt=""></div><div class="boot-bar"></div><p role="status">Opening your workspace…</p></div>`; }
   else if(page==='login') renderLoginPage(entering);
   else renderShell(page);
   lastPage=waiting?null:page;
+  if(boot&&!waiting) leave(boot);
   if(kept) restoreInputs(kept);
   // On a phone the filter row scrolls sideways; keep the selected tab visible.
   for(const s of app.querySelectorAll?.('.segment')||[]) s.scrollLeft=(s.querySelector('.active')?.offsetLeft||0)-24;

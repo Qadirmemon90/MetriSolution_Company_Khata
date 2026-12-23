@@ -21,7 +21,7 @@
       if (saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches) document.body.classList.add('theme-dark');
     } catch {}
   </script>
-  <div id="app"><div class="boot"><img src="./assets/metrisolution-mark-clear.png" alt=""><p>Opening your workspace…</p></div></div>
+  <div id="app"><div class="boot"><div class="boot-mark"><img src="./assets/metrisolution-mark-clear.png" alt=""><img src="./assets/metrisolution-mark-clear.png" alt=""></div><div class="boot-bar"></div><p role="status">Opening your workspace…</p></div></div>
   <div id="modal-root"></div>
   <div id="toast-root" role="status" aria-live="polite"></div>
   <noscript>This workspace needs JavaScript.</noscript>

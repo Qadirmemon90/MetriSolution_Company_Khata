@@ -143,7 +143,9 @@ export function leave(el){
   ghost.setAttribute('aria-hidden','true');
   document.body.append(ghost);
   ghost.querySelector('.modal')?.animate([{transform:'none'},{transform:'translateY(14px)'}],{duration:200,easing:'ease-in',fill:'forwards'});
-  ghost.animate([{opacity:1},{opacity:0}],{duration:200,easing:'ease-in',fill:'forwards'}).finished.finally(()=>ghost.remove());
+  const boot=ghost.classList.contains('boot');
+  if(boot) ghost.querySelector('.boot-mark').animate([{transform:'none'},{transform:'scale(1.25)'}],{duration:450,easing:EASE,fill:'forwards'});
+  ghost.animate([{opacity:1},{opacity:0}],{duration:boot?450:200,easing:'ease-in',fill:'forwards'}).finished.finally(()=>ghost.remove());
 }
 // The new theme opens as a circle from the bottom right corner until it covers the top left one.
 // Browsers without view transitions switch at once.

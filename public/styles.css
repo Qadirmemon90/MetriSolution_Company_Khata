@@ -367,7 +367,16 @@ table.plain .total td { font-weight: 700; }
 .toast.error .icon { color: #fff; }
 .theme-dark .toast:not(.error) { background: #35323f; }
 .boot { display: grid; place-content: center; justify-items: center; gap: 16px; min-height: 100vh; color: var(--muted); }
-.boot img { height: 60px; animation: breathe 1.8s ease-in-out infinite; }
+/* A faint logo fills with colour from the bottom up while the workspace loads. */
+.boot-mark { display: grid; }
+.boot-mark img { grid-area: 1 / 1; height: 84px; }
+.boot-mark img:first-child { opacity: .16; filter: grayscale(1); }
+.boot-mark img:last-child { animation: fill 2s cubic-bezier(.6, 0, .3, 1) infinite; }
+.boot-bar { position: relative; width: 132px; height: 3px; margin-top: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.boot-bar::before { content: ''; position: absolute; inset: 0; width: 45%; border-radius: inherit; background: linear-gradient(90deg, #f5811f, #b02fe0, #1a7ff0); animation: slide 1.3s cubic-bezier(.6, 0, .3, 1) infinite; }
+/* The copy that fades out once the page is ready (motion.js). */
+body > .boot { position: fixed; inset: 0; z-index: 50; background: var(--bg); pointer-events: none; }
+body > .boot * { animation: none; }
 .login { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 100vh; min-height: 100dvh; }
 .login-panel { align-self: center; justify-self: center; width: min(400px, 100%); padding: 40px 20px; }
 .login-panel h1 { font-size: 26px; margin: 36px 0 4px; }
@@ -385,7 +394,8 @@ table.plain .total td { font-weight: 700; }
 /* ---------- Motion ---------- */
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 @keyframes fade { from { opacity: 0; } }
-@keyframes breathe { 50% { transform: scale(1.06); } }
+@keyframes fill { 0% { clip-path: inset(100% 0 0 0); } 55%, 75% { clip-path: inset(0); opacity: 1; } 100% { clip-path: inset(0); opacity: 0; } }
+@keyframes slide { from { transform: translateX(-110%); } to { transform: translateX(235%); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 .login.enter .login-panel { animation: rise .5s var(--ease); }
 .login.enter .login-aside img { animation: rise .8s .1s var(--ease) backwards; }
