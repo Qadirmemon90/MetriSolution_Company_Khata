@@ -1,7 +1,7 @@
 import {DemoStore, emptyState, DEFAULT_SERVICES, DEFAULT_CLIENTS, monthlyInvoicesDue} from './data.js';
 import {fullMoney,money,toPaisa,toPaisaOrZero,today,addDays,termDays,formatWhatsAppNumber,formatMonthYear,amountInWords,balances,summary,activeTransactions,inPeriod,cashflow,expenseGroups,csv,invoiceStatus,invoiceBank,CATEGORIES,DEFAULT_BANK_INFO,CURRENCIES,currencyOf,currencyField,accountCurrency,currenciesInUse,totalsByCurrency,settledPaisa,receivedPaisa,nextInvoiceNumber,nextSlipNumber} from './domain.js';
 import {invoiceMarkup,slipMarkup,documentPage,fileName,fullDate,escapeHtml as e,DOCUMENT_CSS} from './documents.js';
-import {snapshot,animate,leave,crossfade} from './motion.js';
+import {snapshot,animate,leave,revealTheme} from './motion.js';
 import {firebaseConfig} from './firebase-config.js';
 
 const $=s=>document.querySelector(s), app=$('#app');
@@ -1489,7 +1489,7 @@ const actions={
 
 function setTheme(dark){
   safeStorage('metri.theme',dark?'dark':'light');
-  crossfade(()=>{
+  revealTheme(()=>{
     applyTheme(dark);
     render();
   });
