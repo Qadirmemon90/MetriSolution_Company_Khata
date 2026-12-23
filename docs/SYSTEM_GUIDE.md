@@ -67,6 +67,7 @@ There is no separate Node.js backend in this implementation. Browser UI calls th
 | `domain.js` | Money conversion, validation, balances, report calculations |
 | `documents.js` | Invoice and salary slip layout for screen, print, PDF and HTML |
 | `motion.js` | Animations |
+| `chart.js` | Cash flow chart lines and details under the pointer |
 | `data.js` | In-memory store for automated tests, default services, shared checks |
 | `firebase-service.js` | Auth, listeners, batched writes and transactions |
 | Firestore Security Rules | Membership, role authorization, schema checks and immutable records |

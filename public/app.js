@@ -2,6 +2,7 @@ import {DemoStore, emptyState, DEFAULT_SERVICES, DEFAULT_CLIENTS, monthlyInvoice
 import {fullMoney,money,toPaisa,toPaisaOrZero,today,addDays,termDays,formatWhatsAppNumber,formatMonthYear,amountInWords,balances,summary,activeTransactions,inPeriod,cashflow,expenseGroups,csv,invoiceStatus,invoiceBank,CATEGORIES,DEFAULT_BANK_INFO,CURRENCIES,currencyOf,currencyField,accountCurrency,currenciesInUse,totalsByCurrency,settledPaisa,receivedPaisa,nextInvoiceNumber,nextSlipNumber} from './domain.js';
 import {invoiceMarkup,slipMarkup,documentPage,fileName,fullDate,escapeHtml as e,DOCUMENT_CSS} from './documents.js';
 import {snapshot,animate,leave,revealTheme} from './motion.js';
+import {smoothPath} from './chart.js';
 import {firebaseConfig} from './firebase-config.js';
 
 const $=s=>document.querySelector(s), app=$('#app');
@@ -353,11 +354,14 @@ function overview(){
 function cashflowCard(){
   const cur=activeCurrency(), s=summary(state,period,today(),cur), rows=cashflow(state,period,today(),cur);
   let a=0,b=0;
-  const points=rows.map(r=>({label:r.label,income:(a+=r.income),expense:(b+=r.expense)}));
+  const points=rows.map(r=>({key:r.key,label:r.label,income:(a+=r.income),expense:(b+=r.expense)}));
   const top0=Math.max(a,b,10000)*1.02, unit=10**Math.floor(Math.log10(top0)), max=4*unit*[.25,.5,.75,1,1.5,2,2.5].find(n=>4*n*unit>=top0);
-  const W=640, H=220, left=48, right=12, top=12, bottom=26, pw=W-left-right, ph=H-top-bottom;
+  // A phone gets a narrower drawing, so its text is not scaled down until it cannot be read.
+  const W=globalThis.innerWidth<700?340:640, H=220, left=48, right=12, top=12, bottom=26, pw=W-left-right, ph=H-top-bottom;
   const x=i=>left+(points.length<2?pw:i*pw/(points.length-1)), y=v=>top+ph-v/max*ph;
-  const line=key=>points.map((p,i)=>`${i?'L':'M'}${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join('')+(points.length<2?`h0.1`:'');
+  const line=key=>smoothPath(points.map((p,i)=>[x(i),y(p[key])])), end=points.at(-1), ends=`L${x(points.length-1)},${top+ph}L${x(0)},${top+ph}Z`;
+  const title=key=>new Intl.DateTimeFormat('en-GB',key.length>7?{day:'numeric',month:'long',year:'numeric'}:{month:'long',year:'numeric'}).format(new Date(`${key.length>7?key:key+'-15'}T12:00:00Z`));
+  const details={width:W,points:points.map((p,i)=>({title:title(p.key),x:+x(i).toFixed(1),y:[+y(p.income).toFixed(1),+y(p.expense).toFixed(1)],values:[p.income,p.expense,p.income-p.expense].map(v=>fullMoney(v,cur))}))};
   const step=Math.max(1,Math.ceil(points.length/7));
   return `<section class="card">
     ${cardHead('Cash flow','Running total of income and expenses','<div class="legend"><span><i class="dot income"></i>Income</span><span><i class="dot expense"></i>Expenses</span></div>')}
@@ -365,13 +369,19 @@ function cashflowCard(){
       ${stat('Income',fullMoney(s.income,cur))}${stat('Expenses',fullMoney(s.expenses,cur))}
       ${stat('Surplus',`<span class="${s.surplus<0?'negative':'positive'}">${fullMoney(s.surplus,cur)}</span>`)}
     </div>
+    <div class="chart-box" tabindex="0" role="group" aria-label="Cash flow chart. Use the left and right arrow keys to read each date." data-chart="${e(JSON.stringify(details))}">
     <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Income ${fullMoney(a,cur)}, expenses ${fullMoney(b,cur)}, ${PERIODS[period]}">
+      <defs>${['income','expense'].map(k=>`<linearGradient id="fill-${k}" x1="0" y1="0" x2="0" y2="1"><stop class="fill-${k}" offset="0"/><stop class="fill-${k} end" offset="1"/></linearGradient>`).join('')}</defs>
       ${[0,.25,.5,.75,1].map(f=>`<line class="chart-grid" x1="${left}" x2="${W-right}" y1="${y(max*f)}" y2="${y(max*f)}"/><text class="chart-text" x="${left-8}" y="${y(max*f)+3.5}" text-anchor="end">${money(Math.round(max*f),true)}</text>`).join('')}
-      <path class="chart-area" d="${line('income')}L${x(points.length-1)},${top+ph}L${left},${top+ph}Z"/>
-      <path class="chart-line income" d="${line('income')}"/>
-      <path class="chart-line expense" d="${line('expense')}"/>
+      ${['income','expense'].map(k=>`<path class="chart-area ${k}" fill="url(#fill-${k})" d="${line(k)}${ends}"/>`).join('')}
+      <line class="chart-cursor" y1="${top}" y2="${top+ph}"/>
+      ${['income','expense'].map(k=>`<path class="chart-line ${k}" d="${line(k)}"/>`).join('')}
+      ${['income','expense'].map(k=>`<circle class="chart-halo ${k}" cx="${x(points.length-1)}" cy="${y(end[k])}" r="4.5"/><circle class="chart-dot ${k}" cx="${x(points.length-1)}" cy="${y(end[k])}" r="4.5"/>`).join('')}
+      <circle class="chart-mark income" r="5"/><circle class="chart-mark expense" r="5"/>
       ${points.map((p,i)=>i%step===0||i===points.length-1&&i%step>step/2?`<text class="chart-text" text-anchor="middle" x="${x(i)}" y="${H-6}">${p.label}</text>`:'').join('')}
     </svg>
+    <div class="chart-tip" role="status"><strong></strong><span><i class="key income"></i>Income<b></b></span><span><i class="key expense"></i>Expenses<b></b></span><span class="total"><i class="key"></i>Surplus<b></b></span></div>
+    </div>
     <p class="card-note">Owner funding, withdrawals and transfers are not included.${period==='all'?' Showing the last 12 active months.':''}</p>
   </section>`;
 }

@@ -63,6 +63,7 @@ dist/
   index.html             App entry
   styles.css             Light/dark theme, responsive and print styles
   app.js                 Screens, forms, filters and exports
+  chart.js               Cash flow chart: smooth lines and details under the pointer
   motion.js              Animations (off when the device asks for reduced motion)
   documents.js           Invoice and salary slip layout (screen, print, PDF, HTML)
   domain.js              Money, currencies, calculations and validation

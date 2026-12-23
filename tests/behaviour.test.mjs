@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { smoothPath } from '../dist/chart.js';
 
 const memory = new Map();
 globalThis.localStorage = { getItem: k => memory.get(k) ?? null, setItem: (k, v) => memory.set(k, String(v)), removeItem: k => memory.delete(k) };
@@ -104,4 +105,12 @@ test('motion respects reduced motion, and index.html loads only files that exist
   assert.match(readFileSync('dist/motion.js', 'utf8'), /prefers-reduced-motion: reduce/);
   assert.match(readFileSync('dist/styles.css', 'utf8'), /@media \(prefers-reduced-motion: reduce\)/);
   for (const [, path] of readFileSync('dist/index.html', 'utf8').matchAll(/(?:src|href)="\.\/([^"]+)"/g)) assert.ok(readFileSync(`dist/${path}`).length, path);
+});
+
+test('the smooth cash flow line passes through every total and never dips below or above them', () => {
+  const pts = [[0, 200], [10, 200], [20, 120], [30, 120], [40, 20], [50, 10]];
+  const drawn = [...smoothPath(pts).matchAll(/[ML]([\d.-]+),([\d.-]+)/g)].map(m => [+m[1], +m[2]]);
+  for (const [x, y] of pts) assert.ok(drawn.some(p => p[0] === x && p[1] === y), `${x},${y}`);
+  drawn.slice(1).forEach((p, i) => assert.ok(p[1] <= drawn[i][1] && p[0] >= drawn[i][0]));
+  assert.match(smoothPath([[5, 5]]), /^M5\.0,5\.0/);
 });
