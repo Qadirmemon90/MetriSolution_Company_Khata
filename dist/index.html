@@ -2,19 +2,29 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#6526c6">
-  <meta name="description" content="MetriSolution Company Khata — a clear view of your company income, expenses, accounts, invoices and team payments.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f7f9">
+  <meta name="description" content="MetriSolution Company Khata: income, expenses, accounts, invoices and payroll in one place.">
   <meta name="robots" content="noindex, nofollow">
-  <title>MetriSolution · Company Khata</title>
-  <link rel="icon" type="image/png" href="./assets/metrisolution-mark.png">
+  <title>MetriSolution Khata</title>
+  <link rel="icon" type="image/png" href="./assets/metrisolution-mark-clear.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <div id="app"><div class="boot"><img src="./assets/metrisolution-mark.png" alt=""><p>Opening your workspace…</p></div></div>
-  <div id="modal-root"></div><div id="toast-root" role="status" aria-live="polite"></div>
-  <noscript>This workspace needs JavaScript to calculate and display your company accounts.</noscript>
-  <script src="./assets/html2pdf.bundle.min.js"></script>
+  <script>
+    // Apply the theme before the first paint.
+    try {
+      const saved = localStorage.getItem('metri.theme');
+      if (saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches) document.body.classList.add('theme-dark');
+    } catch {}
+  </script>
+  <div id="app"><div class="boot"><img src="./assets/metrisolution-mark-clear.png" alt=""><p>Opening your workspace…</p></div></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" role="status" aria-live="polite"></div>
+  <noscript>This workspace needs JavaScript.</noscript>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

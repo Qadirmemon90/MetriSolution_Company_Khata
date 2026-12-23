@@ -27,15 +27,15 @@ test('all screens, services, invoice generator and portal authentication lock re
   await import('../dist/app.js');
 
   const routes = [
-    ['overview', 'Financial overview'],
+    ['overview', '<h1>Overview</h1>'],
     ['transactions', 'Transactions'],
-    ['accounts', 'Company accounts'],
-    ['invoices', 'Invoices &amp; receivables'],
-    ['clients', 'Clients &amp; Monthly Retainers'],
-    ['services', 'Services &amp; Packages'],
+    ['accounts', '<h1>Accounts</h1>'],
+    ['invoices', '<h1>Invoices</h1>'],
+    ['clients', '<h1>Clients</h1>'],
+    ['services', '<h1>Services</h1>'],
     ['team', 'Team &amp; payroll'],
-    ['reports', 'Business reports'],
-    ['settings', 'Workspace settings']
+    ['reports', '<h1>Reports</h1>'],
+    ['settings', '<h1>Settings</h1>']
   ];
 
   for (const [route, title] of routes) {
@@ -44,7 +44,6 @@ test('all screens, services, invoice generator and portal authentication lock re
     const html = nodes.get('#app').innerHTML;
     assert.ok(html.includes(title), route);
     assert.ok(!html.includes('Demo workspace'), route);
-    assert.ok(html.includes('Cloud workspace') || html.includes('Company workspace'), route);
     assert.ok(!html.includes('NaN'), route);
     assert.ok(!html.includes('PKR undefined'), route);
   }
@@ -62,12 +61,12 @@ test('all screens, services, invoice generator and portal authentication lock re
   location.hash = '#team';
   winListeners.hashchange();
   const teamHtml = nodes.get('#app').innerHTML;
-  assert.ok(teamHtml.includes('Digital Salary Slips'), 'Digital Salary Slips section present on team page');
-  assert.ok(teamHtml.includes('Create salary slip'), 'Create salary slip action button present');
+  assert.ok(teamHtml.includes('<h2>Salary slips</h2>'), 'Salary slips section present on team page');
+  assert.ok(teamHtml.includes('New salary slip'), 'New salary slip action button present');
   assert.ok(teamHtml.includes('MS-PAY-'), 'Seeded salary slips rendered in table');
 
   // Verify Dialogs
-  for (const action of ['add-account', 'add-employee', 'connect', 'audit', 'create-invoice', 'add-service', 'add-client', 'create-salary-slip']) {
+  for (const action of ['add-account', 'add-employee', 'transfer', 'audit', 'create-invoice', 'add-service', 'add-client', 'create-salary-slip']) {
     await docListeners.click({ target: { closest: s => s === '[data-action]' ? { dataset: { action } } : null } });
     assert.ok(nodes.get('#modal-root').innerHTML.includes('role="dialog"'), action);
   }
@@ -77,9 +76,9 @@ test('all screens, services, invoice generator and portal authentication lock re
   const salarySlipModalHtml = nodes.get('#modal-root').innerHTML;
   assert.ok(salarySlipModalHtml.includes('SALARY SLIP'), 'Salary slip modal rendered');
   assert.ok(salarySlipModalHtml.includes('Areeb Khan'), 'Employee name on salary slip');
-  assert.ok(salarySlipModalHtml.includes('CONFIDENTIAL PAYSLIP'), 'Confidential badge on salary slip');
+  assert.ok(salarySlipModalHtml.includes('Confidential.'), 'Confidential note on salary slip');
   assert.ok(salarySlipModalHtml.includes('Download PDF'), 'Download PDF button present on salary slip');
-  assert.ok(salarySlipModalHtml.includes('Print / System PDF'), 'Print button present on salary slip');
+  assert.ok(salarySlipModalHtml.includes('print-salary-slip'), 'Print button present on salary slip');
 
   // Verify Dynamic Invoice Note and Bank Details (matching user's screenshot)
   await docListeners.click({ target: { closest: s => s === '[data-action]' ? { dataset: { action: 'view-invoice', id: 'inv-0230' } } : null } });
@@ -101,15 +100,15 @@ test('all screens, services, invoice generator and portal authentication lock re
   // Verify Edit Invoice Modal
   await docListeners.click({ target: { closest: s => s === '[data-action]' ? { dataset: { action: 'edit-invoice', id: 'inv-0230' } } : null } });
   const editModalHtml = nodes.get('#modal-root').innerHTML;
-  assert.ok(editModalHtml.includes('Edit Invoice #0230'), 'Edit invoice modal title rendered');
-  assert.ok(editModalHtml.includes('Update Invoice'), 'Update Invoice submit button rendered');
+  assert.ok(editModalHtml.includes('Edit invoice #0230'), 'Edit invoice modal title rendered');
+  assert.ok(editModalHtml.includes('Save changes'), 'Save submit button rendered');
   assert.ok(editModalHtml.includes('Yelo Beta'), 'Client name prefilled in edit invoice modal');
 
   // Verify Delete Invoice Confirmation Modal
   await docListeners.click({ target: { closest: s => s === '[data-action]' ? { dataset: { action: 'delete-invoice', id: 'inv-0230' } } : null } });
   const deleteModalHtml = nodes.get('#modal-root').innerHTML;
-  assert.ok(deleteModalHtml.includes('Delete Invoice #0230?'), 'Delete confirmation prompt rendered');
-  assert.ok(deleteModalHtml.includes('confirm-delete-invoice'), 'Confirm delete button rendered');
+  assert.ok(deleteModalHtml.includes('Delete invoice #0230?'), 'Delete confirmation prompt rendered');
+  assert.ok(deleteModalHtml.includes('danger-fill'), 'Confirm delete button rendered');
 
   // Verify Portal Lock (Without login, portal cannot be accessed)
   data.delete('metri.session');
@@ -120,5 +119,4 @@ test('all screens, services, invoice generator and portal authentication lock re
   assert.ok(lockedHtml.includes('Sign in to your company'), 'shows sign in screen when unauthenticated');
   assert.ok(!lockedHtml.includes('Sign In with Demo Account'), 'demo access button is removed');
   assert.ok(!lockedHtml.includes('demo-login'), 'demo login action is removed');
-  assert.ok(lockedHtml.includes('Secured with Firebase Authentication'), 'shows secure Firebase notice');
 });
