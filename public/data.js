@@ -1,4 +1,4 @@
-import {uid,today,addDays,validateTransaction,validateInvoice,validateClient,DEFAULT_BANK_INFO,formatMonthYear,validateSalarySlip} from './domain.js';
+import {uid,today,addDays,termDays,validateAccount,validateEmployee,validateTransaction,validateInvoice,validateClient,DEFAULT_BANK_INFO,formatMonthYear,validateSalarySlip,currencyOf,currencyField,accountCurrency,settledPaisa,nextInvoiceNumber} from './domain.js';
 const KEY='metrisolution.khata.demo.v2';
 
 export const DEFAULT_CLIENTS = [
@@ -32,7 +32,7 @@ export const DEFAULT_CLIENTS = [
     monthlyDiscountPaisa: 0,
     billingDay: 1,
     autoInvoice: true,
-    paymentTerms: '1872',
+    paymentTerms: 'Net 15',
     status: 'active',
     lastInvoicedMonth: today().slice(0, 7)
   },
@@ -251,7 +251,7 @@ export function demoState() {
       paidPaisa: 1250000,
       issued: date(1),
       due: date(28),
-      paymentTerms: '1872',
+      paymentTerms: 'Net 15',
       isMonthlyRecurring: true,
       revision: 1,
       items: [
@@ -427,6 +427,80 @@ export function demoState() {
   return s;
 }
 
+// An invoice can be paid into an account of another currency. The account records the money
+// actually received; invoicePaisa records how much of the invoice that settles.
+export function prepareReceipt(state, invoice, t) {
+  if (accountCurrency(state, t.accountId) === currencyOf(invoice)) delete t.invoicePaisa;
+  else if (!Number.isSafeInteger(t.invoicePaisa) || t.invoicePaisa <= 0) {
+    throw new Error(`Enter how much of the ${currencyOf(invoice)} invoice this payment settles.`);
+  }
+  return t;
+}
+
+export function assertInvoiceNumberFree(state, number, ownId) {
+  if (state.invoices.some(i => i.id !== ownId && i.number?.toLowerCase() === number.toLowerCase())) {
+    throw new Error(`Invoice number ${number} is already used. Choose another number.`);
+  }
+}
+
+// The money received with a new invoice goes to an account in the invoice's currency.
+export function depositAccount(state, invoice, accountId) {
+  const currency = currencyOf(invoice);
+  const account = accountId
+    ? state.accounts.find(a => a.id === accountId)
+    : state.accounts.find(a => currencyOf(a) === currency);
+  if (!account || currencyOf(account) !== currency) {
+    throw new Error(`Add a ${currency} account first, or save with 0 paid and use Record payment.`);
+  }
+  return account;
+}
+
+export function assertCurrencyUnchanged(invoice, updates) {
+  if (invoice.paidPaisa > 0 && currencyOf({ ...invoice, ...updates }) !== currencyOf(invoice)) {
+    throw new Error('The currency cannot change after a payment has been recorded.');
+  }
+}
+
+// Retainer invoices still to be issued for a month. The automatic run also skips clients already billed
+// this month, so an invoice that was deleted on purpose does not come back by itself.
+export function monthlyInvoicesDue(state, month, automatic = false) {
+  const issued = `${month}-01`, monthName = formatMonthYear(month), invoices = [...(state.invoices || [])], due = [];
+  for (const client of state.clients || []) {
+    if (client.type !== 'monthly' || client.status !== 'active' || client.autoInvoice === false) continue;
+    if (automatic && client.lastInvoicedMonth === month) continue;
+    if (invoices.some(i => i.issued?.startsWith(month) &&
+      (i.clientId === client.id || i.client?.trim().toLowerCase() === client.name.trim().toLowerCase()))) continue;
+    const rate = client.monthlyRatePaisa || 0, discount = client.monthlyDiscountPaisa || 0;
+    if (rate - discount <= 0) continue;
+    const service = client.serviceName || 'Monthly Retainer Service', paymentTerms = client.paymentTerms || 'Net 15';
+    const invoice = {
+      id: uid(),
+      number: nextInvoiceNumber(invoices),
+      clientId: client.id,
+      client: client.name,
+      email: client.email || '',
+      phone: client.phone || '',
+      title: `Monthly Retainer: ${service} (${monthName})`.slice(0, 180),
+      subtotalPaisa: rate,
+      discountPaisa: discount,
+      amountPaisa: rate - discount,
+      paidPaisa: 0,
+      issued,
+      // A bill created late in its month must not be overdue on arrival.
+      due: addDays(issued.slice(0, 7) === today().slice(0, 7) ? today() : issued, termDays(paymentTerms)),
+      paymentTerms,
+      ...currencyField(client.currency),
+      isMonthlyRecurring: true,
+      revision: 0,
+      items: [{ description: `${service} · Monthly Retainer (${monthName})`, quantity: 1, ratePaisa: rate, amountPaisa: rate }],
+      bankInfo: { ...(state.company.bankInfo || DEFAULT_BANK_INFO) }
+    };
+    invoices.push(invoice);
+    due.push(invoice);
+  }
+  return due;
+}
+
 export function loadDemo() {
   try {
     const raw = localStorage.getItem(KEY);
@@ -477,16 +551,12 @@ export class DemoStore {
   }
 
   async addAccount(a) {
-    if (!a.name?.trim() || a.name.length > 80 || !['Bank', 'Cash', 'Wallet'].includes(a.type) || !Number.isSafeInteger(a.openingPaisa) || a.openingPaisa < 0) {
-      throw new Error('Check account name and opening balance.');
-    }
+    validateAccount(a);
     return this.mutate('Account created', a.name, s => s.accounts.push({ ...a, id: uid() }));
   }
 
   async addEmployee(e) {
-    if (!e.name?.trim() || e.name.length > 120 || !e.role?.trim() || e.role.length > 120 || !Number.isSafeInteger(e.salaryPaisa) || e.salaryPaisa < 0) {
-      throw new Error('Check team member details.');
-    }
+    validateEmployee(e);
     return this.mutate('Team member added', e.name, s => s.employees.push({ ...e, id: uid() }));
   }
 
@@ -501,12 +571,14 @@ export class DemoStore {
     }));
   }
 
-  async addInvoice(i) {
+  async addInvoice(i, depositAccountId = '') {
     validateInvoice(i);
     const invoiceNum = i.number?.trim() || ('MS-' + uid().slice(0, 8).toUpperCase());
     const invId = uid();
     const paid = i.paidPaisa || 0;
-    return this.mutate('Invoice created', `${invoiceNum} · ${i.client}`, s => {
+    assertInvoiceNumberFree(this.state, invoiceNum);
+    const account = paid > 0 ? depositAccount(this.state, i, depositAccountId) : null;
+    await this.mutate('Invoice created', `${invoiceNum} · ${i.client}`, s => {
       s.invoices.push({
         ...i,
         id: invId,
@@ -515,16 +587,16 @@ export class DemoStore {
         revision: paid > 0 ? 1 : 0
       });
       if (paid > 0) {
-        const accId = s.accounts[0]?.id || 'bank';
         s.transactions.push({
           id: uid(),
           kind: 'income',
           amountPaisa: paid,
-          date: i.issued || today(),
+          // An invoice may be issued ahead of time; the money cannot be.
+          date: i.issued < today() ? i.issued : today(),
           description: `${invoiceNum} · ${i.title} · Advance deposit`.slice(0, 180),
           category: 'Invoice payment',
           party: i.client,
-          accountId: accId,
+          accountId: account.id,
           toAccountId: '',
           employeeId: '',
           invoiceId: invId,
@@ -533,6 +605,7 @@ export class DemoStore {
         });
       }
     });
+    return invId;
   }
 
   async payInvoice(id, payment) {
@@ -544,14 +617,15 @@ export class DemoStore {
       invoiceId: id,
       party: inv.client,
       category: 'Invoice payment',
-      description: `${inv.number} · ${inv.title}`,
+      description: `${inv.number} · ${inv.title}`.slice(0, 180),
       employeeId: '',
       toAccountId: ''
     };
+    prepareReceipt(this.state, inv, t);
     validateTransaction(t, this.state);
-    if (t.amountPaisa > inv.amountPaisa - inv.paidPaisa) throw new Error('Payment exceeds the outstanding amount.');
+    if (settledPaisa(t) > inv.amountPaisa - inv.paidPaisa) throw new Error('Payment exceeds the outstanding amount.');
     return this.mutate('Invoice payment', inv.number, s => {
-      s.invoices.find(i => i.id === id).paidPaisa += t.amountPaisa;
+      s.invoices.find(i => i.id === id).paidPaisa += settledPaisa(t);
       s.transactions.push({
         ...t,
         id: uid(),
@@ -565,6 +639,8 @@ export class DemoStore {
     const inv = this.state.invoices.find(i => i.id === id);
     if (!inv) throw new Error('Invoice not found.');
     validateInvoice(updates);
+    assertCurrencyUnchanged(inv, updates);
+    if (updates.number && updates.number !== inv.number) assertInvoiceNumberFree(this.state, updates.number, id);
     if (updates.amountPaisa < (inv.paidPaisa || 0)) {
       throw new Error('Invoice total cannot be less than the amount already paid.');
     }
@@ -607,7 +683,7 @@ export class DemoStore {
       s.reversals.push({ transactionId: id, reason, createdBy: this.user.uid, createdAt: new Date().toISOString() });
       if (t.invoiceId) {
         const inv = s.invoices.find(i => i.id === t.invoiceId);
-        if (inv) inv.paidPaisa -= t.amountPaisa;
+        if (inv) inv.paidPaisa -= settledPaisa(t);
       }
     });
   }
@@ -629,6 +705,7 @@ export class DemoStore {
   async updateClient(id, patch) {
     const c = (this.state.clients || []).find(c => c.id === id);
     if (!c) throw new Error('Client not found.');
+    validateClient({ ...c, ...patch });
     return this.mutate('Client updated', c.name, s => {
       const idx = s.clients.findIndex(x => x.id === id);
       if (idx !== -1) {
@@ -645,58 +722,17 @@ export class DemoStore {
     });
   }
 
-  async runMonthlyInvoicing(targetMonth = null) {
-    const currentMonth = targetMonth || today().slice(0, 7);
-    const monthDate = `${currentMonth}-01`;
-    const dueDate = addDays(monthDate, 15);
-    const monthName = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(new Date(monthDate + 'T12:00:00Z'));
-    
-    const generated = [];
-    await this.mutate('AI Monthly Invoicing', `Automated billing check for ${monthName}`, s => {
-      s.clients = s.clients || [];
-      const retainers = s.clients.filter(c => c.type === 'monthly' && c.status === 'active' && c.autoInvoice !== false);
-      for (const client of retainers) {
-        const alreadyInvoiced = s.invoices.some(i => 
-          (i.clientId === client.id || (i.client && i.client.trim().toLowerCase() === client.name.trim().toLowerCase())) &&
-          i.issued && i.issued.startsWith(currentMonth)
-        );
-        if (!alreadyInvoiced) {
-          const invId = uid();
-          const invNum = '0' + (s.invoices.length + 231);
-          const rate = client.monthlyRatePaisa || 2500000;
-          const discount = client.monthlyDiscountPaisa || 0;
-          const total = Math.max(0, rate - discount);
-          const serviceTitle = client.serviceName || 'Monthly Retainer Service';
-          const itemDesc = `${serviceTitle} · Monthly Retainer (${monthName})`;
-
-          const newInv = {
-            id: invId,
-            number: invNum,
-            clientId: client.id,
-            client: client.name,
-            email: client.email || '',
-            title: `Monthly Retainer: ${serviceTitle} (${monthName})`,
-            subtotalPaisa: rate,
-            discountPaisa: discount,
-            amountPaisa: total,
-            paidPaisa: 0,
-            issued: monthDate,
-            due: dueDate,
-            paymentTerms: client.paymentTerms || 'Net 15',
-            isMonthlyRecurring: true,
-            revision: 0,
-            items: [
-              { description: itemDesc, quantity: 1, ratePaisa: rate, amountPaisa: rate }
-            ],
-            bankInfo: { ...(s.company.bankInfo || DEFAULT_BANK_INFO) }
-          };
-          s.invoices.push(newInv);
-          client.lastInvoicedMonth = currentMonth;
-          generated.push(newInv);
-        }
+  async runMonthlyInvoicing(targetMonth = null, { automatic = false } = {}) {
+    const month = targetMonth || today().slice(0, 7);
+    const due = monthlyInvoicesDue(this.state, month, automatic);
+    if (!due.length) return [];
+    await this.mutate('Monthly invoices generated', `${due.length} for ${formatMonthYear(month)}`, s => {
+      for (const invoice of due) {
+        s.invoices.push(invoice);
+        s.clients.find(c => c.id === invoice.clientId).lastInvoicedMonth = month;
       }
     });
-    return generated;
+    return due;
   }
 
   async addService(service) {
@@ -724,7 +760,7 @@ export class DemoStore {
       createdAt: new Date().toISOString()
     };
 
-    return this.mutate('Salary slip generated', `${fullSlip.slipNumber} · ${fullSlip.employeeName}`, s => {
+    await this.mutate('Salary slip generated', `${fullSlip.slipNumber} · ${fullSlip.employeeName}`, s => {
       s.salarySlips = s.salarySlips || [];
       if (fullSlip.deductFromAccount) {
         const txId = uid();
@@ -750,6 +786,7 @@ export class DemoStore {
       }
       s.salarySlips.push(fullSlip);
     });
+    return id;
   }
 
   async deleteSalarySlip(id) {
@@ -757,7 +794,7 @@ export class DemoStore {
     if (!slip) throw new Error('Salary slip not found.');
     return this.mutate('Salary slip removed', `${slip.slipNumber} · ${slip.employeeName}`, s => {
       s.salarySlips = (s.salarySlips || []).filter(x => x.id !== id);
-      if (slip.transactionId) {
+      if (slip.transactionId && !s.reversals.some(r => r.transactionId === slip.transactionId)) {
         s.reversals.push({
           transactionId: slip.transactionId,
           reason: `Reversed upon deleting Salary Slip #${slip.slipNumber}`,
