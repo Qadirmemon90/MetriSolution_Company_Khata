@@ -1,21 +1,15 @@
 # Verification
 
-Date: 2026-10-16.
+Date: 2026-12-24.
 
-## Completed
+## Checked
 
-- JavaScript module syntax check: `npm run check` — passed.
-- Accounting/workflow tests: `npm test` — 14 tests passed (13 accounting/workflow tests and one Node-only rendering smoke test covering seven screens and basic dialogs).
-- Tests include exact paisa conversion, transfers, owner capital/withdrawals, immutable reversal effects, unpaid invoices, invalid dates/accounts, payroll references, invoice states, safe CSV, partial payments, overpayment guard, receipt reversal, persistence failure rollback and seeded invoice reconciliation.
-- Supplied original MetriSolution logo inspected and included. Its symbol crop is used in app navigation.
-- Firebase configuration contains no credentials and is deliberately unconfigured.
+- `npm run check` and `npm test` (41 tests): exact money conversion, transfers, reversals, invoices, payroll, all six currencies, documents and every screen.
+- `npm run test:rules` (11 tests on the Firestore Emulator): outsiders denied, viewer read-only, accountant limits, immutable ledger, currency fields, cross-currency amounts, and older records without a currency.
+- Browser preview on the Auth and Firestore emulators with sample data: every page on desktop (1440 px) and phone (375 px) without sideways scrolling, light and dark, a USD to AED transfer, and downloaded PDF, HTML and CSV files.
 
-## Pending in the user's configured environment
+## Not checked
 
-- Live Firebase sign-in, workspace creation and cross-device Firestore sync.
-- Firestore rule compilation/execution and authorization-denial cases through the Firebase Emulator Suite.
-- Real concurrent receipt writes against Firestore.
-- Browser visual/interaction QA and physical mobile testing. The browser-control capability required by this managed environment was unavailable; no browser preview server or alternative browser automation was started.
-- Deployed Firebase Hosting header/CSP verification.
-
-Source rules and atomic client operations are provided; do not interpret local business-logic tests as proof of a connected production backend or tested server rules. A successful hosted demo deployment only verifies publication of the static app.
+- The live Firebase project. Nothing was deployed and no live data was opened.
+- Physical phones, and browsers other than Chromium.
+- Printing on paper.

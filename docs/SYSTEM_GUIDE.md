@@ -1,6 +1,6 @@
 # MetriSolution Company Khata — System & Implementation Guide
 
-Prepared 16 October 2026. Stack: HTML5, CSS3, vanilla JavaScript ES modules, Firebase Authentication and Cloud Firestore. Brand assets: supplied MetriSolution logo.
+Updated 24 December 2026. Stack: HTML5, CSS3, vanilla JavaScript ES modules, Firebase Authentication and Cloud Firestore. Brand assets: supplied MetriSolution logo.
 
 ## 1. Software ka purpose
 
@@ -23,33 +23,38 @@ Main workflow:
 | Dashboard | KPIs, cash-flow chart, expense breakdown, recent ledger, balances | Derived from actual stored entries |
 | Transactions | Search, date period, type and account filters, CSV, detail and reversal | Immutable original entries |
 | Accounts | Bank/cash/wallet and opening balance | Current balance = opening + movements |
-| Invoices | Client invoice, due date, partial/full payment, print | Only receipts create cash income |
-| Team & payroll | Team roster, monthly targets, paid/remaining, salary payments | Salary paid is operating expense |
+| Invoices | Line items, discount, due date, partial/full payment, PDF, print, HTML, WhatsApp text | Only receipts create cash income |
+| Clients & services | Client directory, monthly retainers, service packages | A retainer creates one invoice a month; it is income only when paid |
+| Team & payroll | Team roster, monthly targets, paid/remaining, salary payments, salary slips | Salary paid is operating expense |
 | Owner movements | Co-founder contribution and withdrawal through ledger | Cash movement, excluded from operating surplus |
 | Reports | Income, expenses, surplus, owner movements, receivables, exports | Cash-basis management report |
 | Settings | Company name, theme, cloud connection, backup, activity | Owner-only profile changes in cloud |
 
-PKR is the only implemented currency. The business timezone is Asia/Karachi. Changing either requires a deliberate migration; a currency label must never reinterpret existing balances.
+The base currency is PKR; accounts, invoices, clients, salaries and slips can also use USD, GBP, EUR, AED or SAR. The business timezone is Asia/Karachi.
+
+Currency rules:
+
+- A record without a `currency` field is PKR. New PKR records also leave the field out, so old and new records look the same.
+- Different currencies are never added together. Totals, charts and reports show one currency at a time or one line per currency.
+- The app never applies an exchange rate. A transfer between currencies stores the amount sent (`amountPaisa`) and the amount received (`toAmountPaisa`). An invoice paid into an account of another currency stores the money received (`amountPaisa`) and the amount settled on the invoice (`invoicePaisa`).
+- A salary is paid from an account in the salary's own currency. An invoice's currency cannot change after a payment.
+
+Monthly retainers: when an owner or accountant opens the workspace, each active client with automatic billing gets that month's invoice once. Deleting it does not bring it back; **Generate monthly invoices** creates it again on request.
 
 ## 3. Theme & UI design
 
-| Token | Value | Use |
-| --- | --- | --- |
-| Primary purple | `#7138CF` | Main actions, selected navigation, income chart |
-| Orange | `#FB9548` | Expense accents and chart |
-| Blue | `#2894ED` | Wallet/account information |
-| Sidebar | `#211538` | Company navigation |
-| Page canvas | `#F7F8FC` | Light application background |
-| Surface | `#FFFFFF` | Tables, cards and dialogs |
-| Main text | `#202334` | Titles and figures |
-| Muted text | `#838496` | Secondary labels |
-| Border | `#EDEEF4` | Quiet separation |
-| Positive | `#2EAA80` | Cash receipts and settled indicators |
-| Negative | `#D86474` | Outflows and error details |
+Colours are CSS variables at the top of `styles.css`, with a second set under `body.theme-dark`.
 
-Typography uses Manrope for headings/figures and DM Sans for body text, with system font fallbacks. The UI uses a compact company sidebar, neutral cards, clear financial numbers, restrained colors and 8–16 px corner radii. The supplied original logo remains in `assets/metrisolution-logo.png`; `metrisolution-mark.png` is a crop of its symbol for navigation.
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `--brand` | `#7038DB` | `#7A45E6` | Main actions, balance card |
+| `--chart-1` / `--chart-2` | `#7038DB` / `#F5811F` | `#9A6FF2` / `#F8954A` | Income / expenses |
+| `--bg` / `--surface` | `#F7F7F9` / `#FFFFFF` | `#0F0E14` / `#17161E` | Page / cards and dialogs |
+| `--ink` / `--muted` | `#17151F` / `#676374` | `#F1EFF7` / `#A39FB3` | Text / secondary labels |
 
-Desktop uses a permanent sidebar. Tablets stack the chart panels. Phones use an accessible drawer, two KPI columns and horizontally scrollable ledger tables. Form inputs become 16 px on mobile. Dark theme and print styles are included. Reduced-motion preferences are respected.
+The font is Plus Jakarta Sans with system fallbacks. `assets/metrisolution-logo.png` is the supplied logo, `metrisolution-mark.png` its symbol on white for documents, and `metrisolution-mark-clear.png` the same symbol without a background for the app.
+
+Desktop uses a fixed sidebar. Phones use a bottom bar, tables become lists and dialogs open as sheets. The theme follows the device until the user picks one. `motion.js` counts figures and moves charts, bars and tabs from their old to their new state; it does nothing when the device asks for reduced motion.
 
 ## 4. Architecture
 
@@ -60,13 +65,15 @@ There is no separate Node.js backend in this implementation. Browser UI calls th
 | `index.html`, `styles.css` | Semantic shell, responsive layouts and brand styling |
 | `app.js` | Screen rendering, navigation, user input, dialogs and exports |
 | `domain.js` | Money conversion, validation, balances, report calculations |
-| `data.js` | Browser-only demonstration store with isolated sample data |
+| `documents.js` | Invoice and salary slip layout for screen, print, PDF and HTML |
+| `motion.js` | Animations |
+| `data.js` | In-memory store for automated tests, default services, shared checks |
 | `firebase-service.js` | Auth, listeners, batched writes and transactions |
 | Firestore Security Rules | Membership, role authorization, schema checks and immutable records |
 
-The storage adapter keeps the same UI usable in demo and cloud mode. Firebase is loaded only when connecting or restoring a cloud session. Demo data is never treated as a live company database. A connection error does not silently write real entries into a local demo.
+The app opens only after a Firebase sign-in; there is no demo mode. For development, `npm run dev` runs the same code on the Firebase Emulator: a project ID that starts with `demo-` on localhost connects to the emulators and can never reach a live project.
 
-The provided Hosting configuration declares security headers, including a Content Security Policy permitting the Firebase SDK and the selected font providers. Those headers apply when deployed through `firebase.json`; third-party hosts must configure equivalent headers separately.
+`firebase.json` does not set security headers yet. Adding a Content Security Policy is recommended before wider use.
 
 ## 5. Database schema
 
@@ -76,14 +83,16 @@ Every operational collection is nested under the company. Do not use a global co
 | --- | --- | --- |
 | `companies/{companyId}` | name, currency, timezone, ownerUid, createdAt | Create with owner membership; owner may rename |
 | `companies/{companyId}/members/{uid}` | role, email, createdAt | Initial owner bootstrap; other members via trusted administrator |
-| `…/accounts/{id}` | id, name, type, openingPaisa, createdAt, createdBy | Create; opening fixed |
-| `…/transactions/{id}` | id, kind, amountPaisa, date, description, category, party, accountId, toAccountId, employeeId, invoiceId, createdAt, createdBy | Create; immutable |
+| `…/accounts/{id}` | id, name, type, openingPaisa, currency?, createdAt, createdBy | Create; opening fixed |
+| `…/transactions/{id}` | id, kind, amountPaisa, date, description, category, party, accountId, toAccountId, employeeId, invoiceId, toAmountPaisa?, invoicePaisa?, createdAt, createdBy | Create; immutable |
 | `…/reversals/{transactionId}` | transactionId, reason, createdAt, createdBy | At most one reversal per transaction |
-| `…/invoices/{id}` | id, number, client, email, title, amountPaisa, paidPaisa, issued, due, revision, lastTxId, lastAction, createdAt, createdBy | Create; only guarded payment fields change |
-| `…/employees/{id}` | id, name, role, salaryPaisa, email, joined, createdAt, createdBy | Create payroll roster record |
+| `…/invoices/{id}` | id, number, client, email, title, items, subtotalPaisa, discountPaisa, amountPaisa, paidPaisa, currency?, issued, due, paymentTerms, bankInfo, revision, lastTxId, lastAction, createdAt, createdBy | Create, edit, delete; paid amount changes only with a receipt or reversal |
+| `…/employees/{id}` | id, name, role, salaryPaisa, currency?, email, joined, createdAt, createdBy | Create payroll roster record |
+| `…/salarySlips/{id}` | id, slipNumber, employeeId, month, earnings, deductions, netSalaryPaisa, currency?, transactionId | Create and delete |
+| `…/clients/{id}`, `…/services/{id}` | see the comments in `firestore.rules` | Create, edit, delete |
 | `…/audit/{id}` | id, action, detail, createdAt, createdBy | Append-only activity events |
 
-`createdAt` and `createdBy` use server timestamps and the authenticated UID in cloud mode. `date`, `issued`, `due` and `joined` use `YYYY-MM-DD` business dates. Money uses integer paisa; PKR 1,234.56 is stored as `123456`. The UI limits a single financial amount to PKR 1 billion.
+`createdAt` and `createdBy` use server timestamps and the authenticated UID in cloud mode. `date`, `issued`, `due` and `joined` use `YYYY-MM-DD` business dates. Money is a whole number of hundredths in every currency: PKR 1,234.56 and USD 1,234.56 are both stored as `123456`. A single amount is limited to 1 billion. `?` marks optional fields; a missing `currency` means PKR.
 
 Types of transaction:
 
@@ -100,7 +109,8 @@ Types of transaction:
 
 - Active entries are transactions without a matching reversal.
 - Account balance = opening balance + active receipts/funding − active expenses/salaries/drawings − outgoing transfers + incoming transfers.
-- Available company balance = sum of all account balances.
+- Available company balance = sum of all account balances in the selected currency.
+- Money exchanged between currencies is shown as its own report line; it is neither income nor an expense.
 - Period income = active `income` transactions in the selected period.
 - Period expenses = active `expense` + `salary` transactions in the selected period.
 - Operating surplus = period income − period expenses.
@@ -129,8 +139,8 @@ Activity records are append-only client-visible events attributed to the authent
 3. Enable Authentication → Email/Password. Configure the project's password policy and verify deployment domains under Authorized Domains.
 4. Create a Cloud Firestore Standard database in production mode. Choose its region deliberately before adding company records.
 5. Deploy this package's `firestore.rules` and `firestore.indexes.json` using the Firebase CLI, or paste the complete rules into the Rules editor and publish them. Do not leave the database open while setting up.
-6. Set `firebaseConfig` in `dist/firebase-config.js`, or paste an equivalent JSON object in Settings. Required keys: apiKey, authDomain, projectId and appId. Other Firebase web config fields may be retained.
-7. Serve over HTTP locally or HTTPS when hosted. Open the app and choose Settings → Create workspace.
+6. Set `firebaseConfig` in `dist/firebase-config.js`, or paste an equivalent JSON object under **Advanced** on the sign-in page. Required keys: apiKey, authDomain, projectId and appId. Other Firebase web config fields may be retained.
+7. Serve over HTTP locally or HTTPS when hosted. Open the app and choose **Create a workspace** on the sign-in page.
 8. Enter a unique workspace ID such as `metrisolution`, company name, email and a password of at least 12 characters. Root company and owner membership are created atomically. An existing email can authenticate to create a new workspace with an unused ID.
 9. Add actual opening balances before entering subsequent payments. Do not enter both an historical balance and the historical transactions it already includes.
 10. Create a small real test invoice/payment and confirm from a second signed-in session that the change appears. Reverse the test entry with its reason if it was only a test.
@@ -146,9 +156,9 @@ export const firebaseConfig = {
 };
 ```
 
-When using the Settings JSON field, paste only the object, using double quotes around keys/values. Do not include `const`, `export`, comments or a trailing semicolon.
+When using the JSON field, paste only the object, using double quotes around keys/values. Do not include `const`, `export`, comments or a trailing semicolon.
 
-Sessions use Firebase browser session persistence. Passwords are not saved by this app. Only web configuration and workspace ID are saved locally to restore a valid session on reload. Signing out opens the clearly labelled browser demo.
+Sessions use Firebase browser session persistence. Passwords are not saved by this app. Only web configuration and workspace ID are saved locally to restore a valid session on reload. Signing out returns to the sign-in page.
 
 ## 9. Team login access
 
@@ -159,7 +169,7 @@ The owner is the company creator. Other users need both a Firebase Authenticatio
 3. Give the user the same workspace ID and ask them to sign in with their own credentials. Use an appropriate secure password handoff/reset process.
 4. Revoke access by removing the membership through a trusted administration path. Client rules never permit changing memberships.
 
-The current UI does not send invitations, emails or WhatsApp messages. A team member payroll record is not a security role. Viewer accounts can read/export the entire company's financial workspace, including payroll; do not assign this role to people who should only see their own payslip.
+The UI does not send invitations or emails. WhatsApp buttons open WhatsApp with a prepared message; the user sends it. A team member payroll record is not a security role. Viewer accounts can read/export the entire company's financial workspace, including payroll; do not assign this role to people who should only see their own payslip.
 
 ## 10. Deployment
 
@@ -192,11 +202,11 @@ Before using real company books, verify against your configured Firebase environ
 | Invoice paid amount changed without paired receipt/reversal | Denied |
 | Two simultaneous payments exceed amount due | At most the valid payment commits |
 | Duplicate reversal | Denied |
-| Logout then refresh | Company records unavailable; labelled demo opens |
+| Logout then refresh | Company records unavailable; sign-in page opens |
 | Network failure during a write | Error shown; user does not see a success confirmation |
 | Mobile 360/390 px, tablet 768 px and desktop | Navigation, forms and exports usable |
 
-Use the Firebase Emulator Suite and `@firebase/rules-unit-testing` for automated permission tests before production. These rules were not exercised by the emulator in this environment. The current Firebase project was not connected, and browser visual QA was unavailable. See `VERIFICATION.md` for the exact distinction between completed checks and pending integration checks.
+`npm run test:rules` checks the rules on the Firestore Emulator. See `VERIFICATION.md` for what has and has not been checked.
 
 ## 12. Production expansion roadmap
 
@@ -204,8 +214,8 @@ Use the Firebase Emulator Suite and `@firebase/rules-unit-testing` for automated
 | --- | --- | --- |
 | 1 — Live workspace | Real Firebase config, deployed rules, member setup and device QA | Login, cross-device sync, rule-denial cases and backup export verified |
 | 2 — Daily operations | Employee/profile editing with effective salary history, account archiving, invoice drafts/void/credit notes and client/vendor directory | Past records remain reproducible after profile changes |
-| 3 — Documents | Receipt attachment uploads with Storage rules, payslips and company invoice contact fields | Authorized users can upload/download only their company files |
-| 4 — Automation | Scheduled invoices, salary reminders, server-side backup/restore and notifications | Retry-safe jobs, no duplicate payments/messages, approved delivery channels |
+| 3 — Documents | Receipt attachment uploads with Storage rules | Authorized users can upload/download only their company files |
+| 4 — Automation | Server-side invoice schedule, salary reminders, server-side backup/restore and notifications | Retry-safe jobs, no duplicate payments/messages, approved delivery channels |
 | 5 — Scale | Date-window queries, paginated ledger, materialized server aggregates and monitoring | Reports reconcile with immutable journal; read costs stay bounded |
 | 6 — Accounting | Chart of accounts, balanced journal, receivables/payables, period closing and reconciliation | Debit/credit totals balance and accountant validates output |
 
