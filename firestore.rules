@@ -190,12 +190,18 @@ service cloud.firestore {
       );
     }
 
+    // True only while the signed-in user is creating this company as its owner.
+    function creatingOwnCompany(c) {
+      return !exists(/databases/$(database)/documents/companies/$(c))
+        && getAfter(/databases/$(database)/documents/companies/$(c)).data.ownerUid == request.auth.uid;
+    }
+
     function role(c) {
       return isCompanyOwner(c)
         ? 'owner'
         : (exists(/databases/$(database)/documents/companies/$(c)/members/$(request.auth.uid))
            ? get(/databases/$(database)/documents/companies/$(c)/members/$(request.auth.uid)).data.role
-           : 'owner');
+           : 'none');
     }
 
     function writer(c) {
@@ -232,6 +238,19 @@ service cloud.firestore {
 
     function stamp(d) {
       return d.createdBy == request.auth.uid && d.createdAt == request.time;
+    }
+
+    function validCurrency(data) {
+      return data.get('currency', 'PKR') in ['PKR', 'USD', 'GBP', 'EUR', 'AED', 'SAR'];
+    }
+
+    function accountCurrency(c, id) {
+      return get(/databases/$(database)/documents/companies/$(c)/accounts/$(id)).data.get('currency', 'PKR');
+    }
+
+    // Part of a receipt that settles the invoice, in the invoice's currency.
+    function settled(t) {
+      return t.get('invoicePaisa', t.amountPaisa);
     }
 
     function accountExists(c, id) {
@@ -272,7 +291,7 @@ service cloud.firestore {
       let t = getAfter(/databases/$(database)/documents/companies/$(c)/transactions/$(d.lastTxId)).data;
       return !exists(/databases/$(database)/documents/companies/$(c)/transactions/$(d.lastTxId))
         && t.invoiceId == invoiceId && t.kind == 'income'
-        && d.paidPaisa == resource.data.paidPaisa + t.amountPaisa;
+        && d.paidPaisa == resource.data.paidPaisa + settled(t);
     }
 
     function validReversalUpdate(c, invoiceId, d) {
@@ -280,7 +299,7 @@ service cloud.firestore {
       let r = getAfter(/databases/$(database)/documents/companies/$(c)/reversals/$(d.lastTxId)).data;
       return !exists(/databases/$(database)/documents/companies/$(c)/reversals/$(d.lastTxId))
         && r.transactionId == d.lastTxId && r.createdAt == request.time
-        && t.invoiceId == invoiceId && d.paidPaisa == resource.data.paidPaisa - t.amountPaisa;
+        && t.invoiceId == invoiceId && d.paidPaisa == resource.data.paidPaisa - settled(t);
     }
 
     // ===============================================================
@@ -296,7 +315,8 @@ service cloud.firestore {
     }
 
     function isValidAccount(data, id) {
-      return data.keys().hasOnly(['id', 'name', 'type', 'openingPaisa', 'createdAt', 'createdBy'])
+      return data.keys().hasOnly(['id', 'name', 'type', 'openingPaisa', 'currency', 'createdAt', 'createdBy'])
+        && validCurrency(data)
         && data.id == id
         && text(data.name, 80)
         && data.type in ['Bank', 'Cash', 'Wallet']
@@ -305,7 +325,8 @@ service cloud.firestore {
     }
 
     function isValidEmployee(data, id) {
-      return data.keys().hasOnly(['id', 'name', 'role', 'salaryPaisa', 'email', 'joined', 'createdAt', 'createdBy'])
+      return data.keys().hasOnly(['id', 'name', 'role', 'salaryPaisa', 'currency', 'email', 'joined', 'createdAt', 'createdBy'])
+        && validCurrency(data)
         && data.id == id
         && text(data.name, 120)
         && text(data.role, 120)
@@ -330,8 +351,9 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'id', 'name', 'contactPerson', 'email', 'phone', 'city', 'type', 'status',
           'serviceName', 'monthlyRatePaisa', 'monthlyDiscountPaisa', 'billingDay',
-          'paymentTerms', 'autoInvoice', 'notes', 'lastInvoicedMonth', 'createdAt', 'createdBy'
+          'paymentTerms', 'autoInvoice', 'notes', 'lastInvoicedMonth', 'currency', 'createdAt', 'createdBy'
         ])
+        && validCurrency(data)
         && data.id == id
         && text(data.name, 120)
         && data.type in ['monthly', 'one-time']
@@ -356,8 +378,12 @@ service cloud.firestore {
           'periodLabel', 'issueDate', 'paymentMode', 'deductFromAccount',
           'accountId', 'accountName', 'transactionId', 'basicPaisa',
           'allowancesPaisa', 'deductionsPaisa', 'grossPaisa', 'netSalaryPaisa',
-          'notes', 'createdAt', 'createdBy'
+          'notes', 'email', 'paymentDate', 'currency', 'medicalPaisa', 'conveyancePaisa', 'bonusPaisa',
+          'otherAllowancePaisa', 'taxPaisa', 'advancePaisa', 'leavesPaisa', 'otherDeductionPaisa',
+          'totalDeductionsPaisa', 'createdAt', 'createdBy'
         ])
+        && validCurrency(data)
+        && (data.deductFromAccount == false || accountCurrency(c, data.accountId) == data.get('currency', 'PKR'))
         && data.id == id
         && text(data.slipNumber, 50)
         && exists(/databases/$(database)/documents/companies/$(c)/employees/$(data.employeeId))
@@ -366,7 +392,7 @@ service cloud.firestore {
         && data.month.matches('^[0-9]{4}-[0-9]{2}$')
         && (!('periodLabel' in data) || optionalText(data.periodLabel, 80))
         && validDate(data.issueDate)
-        && data.paymentMode in ['Bank Transfer', 'Cash', 'Cheque', 'Online']
+        && data.paymentMode in ['Bank Transfer', 'Cash', 'Cheque', 'Online', 'Online Transfer', 'Digital Wallet']
         && data.deductFromAccount is bool
         && (
           (data.deductFromAccount == true && accountExists(c, data.accountId) && optionalText(data.transactionId, 64))
@@ -387,9 +413,10 @@ service cloud.firestore {
           'id', 'number', 'client', 'clientId', 'email', 'phone', 'billingNote', 'title',
           'subtotalPaisa', 'discountPaisa', 'amountPaisa', 'paidPaisa',
           'issued', 'due', 'paymentTerms', 'isMonthlyRecurring',
-          'items', 'bankInfo', 'revision', 'lastTxId', 'lastAction',
+          'items', 'bankInfo', 'revision', 'lastTxId', 'lastAction', 'currency',
           'createdAt', 'createdBy'
         ])
+        && validCurrency(data)
         && data.id == id
         && text(data.number, 50)
         && text(data.client, 120)
@@ -416,8 +443,13 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'id', 'kind', 'amountPaisa', 'date', 'description', 'category',
           'party', 'accountId', 'toAccountId', 'employeeId', 'invoiceId',
-          'salarySlipId', 'createdAt', 'createdBy'
+          'salarySlipId', 'toAmountPaisa', 'invoicePaisa', 'createdAt', 'createdBy'
         ])
+        && (!('toAmountPaisa' in data) || (data.kind == 'transfer' && amount(data.toAmountPaisa)))
+        && (!('invoicePaisa' in data) || (data.kind == 'income' && data.get('invoiceId', '') != '' && amount(data.invoicePaisa)))
+        && (data.kind != 'transfer'
+            || accountCurrency(c, data.accountId) == accountCurrency(c, data.toAccountId)
+            || 'toAmountPaisa' in data)
         && data.id == id
         && data.kind in ['income', 'expense', 'funding', 'drawing', 'transfer', 'salary']
         && amount(data.amountPaisa)
@@ -440,7 +472,10 @@ service cloud.firestore {
         && (
           !('invoiceId' in data)
           || data.invoiceId == ''
-          || (data.kind == 'income' && validInvoiceReceipt(c, data.invoiceId, id, data.amountPaisa))
+          || (data.kind == 'income'
+              && validInvoiceReceipt(c, data.invoiceId, id, settled(data))
+              && (accountCurrency(c, data.accountId) == getAfter(/databases/$(database)/documents/companies/$(c)/invoices/$(data.invoiceId)).data.get('currency', 'PKR')
+                  ? !('invoicePaisa' in data) : 'invoicePaisa' in data))
         )
         && (!('salarySlipId' in data) || optionalText(data.salarySlipId, 64))
         && stamp(data);
@@ -450,7 +485,8 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
     match /companies/{companyId} {
-      allow get: if signedIn();
+      // Signing in is not enough to read a company; get on a missing document is allowed for workspace creation.
+      allow get: if signedIn() && (resource == null || member(companyId));
       allow list: if false;
 
       allow create: if signedIn()
@@ -470,12 +506,12 @@ service cloud.firestore {
       // Members subcollection (RBAC)
       // -------------------------------------------------------------
       match /members/{userId} {
-        allow read: if signedIn();
+        allow read: if signedIn() && (request.auth.uid == userId || member(companyId));
 
+        // Nobody can add themselves to an existing company.
         allow create, update: if signedIn() && (
-          request.auth.uid == userId
-          || owner(companyId)
-          || isPlatformAdmin()
+          owner(companyId)
+          || (request.auth.uid == userId && creatingOwnCompany(companyId))
         );
 
         allow delete: if owner(companyId) && request.auth.uid != userId;
@@ -584,6 +620,8 @@ service cloud.firestore {
               && request.resource.data.createdAt == resource.data.createdAt
               && request.resource.data.createdBy == resource.data.createdBy
               && request.resource.data.paidPaisa == resource.data.paidPaisa
+              // The currency is fixed once money has been received against the invoice.
+              && (resource.data.paidPaisa == 0 || request.resource.data.get('currency', 'PKR') == resource.data.get('currency', 'PKR'))
               && request.resource.data.revision == resource.data.revision + 1
             )
           );
@@ -619,7 +657,7 @@ service cloud.firestore {
             || get(/databases/$(database)/documents/companies/$(companyId)/transactions/$(id)).data.invoiceId == ''
             || validInvoiceReversal(companyId,
                 get(/databases/$(database)/documents/companies/$(companyId)/transactions/$(id)).data.invoiceId,
-                id, get(/databases/$(database)/documents/companies/$(companyId)/transactions/$(id)).data.amountPaisa)
+                id, settled(get(/databases/$(database)/documents/companies/$(companyId)/transactions/$(id)).data))
           );
 
         allow update, delete: if false;

@@ -1,8 +1,9 @@
-import {DemoStore, DEFAULT_SERVICES, DEFAULT_CLIENTS} from './data.js';
-import {money,fullMoney,toPaisa,toPaisaOrZero,today,uid,addDays,formatInvoiceNote,formatWhatsAppNumber,formatMonthYear,amountInWords,validateSalarySlip,balances,summary,activeTransactions,inPeriod,cashflow,expenseGroups,csv,invoiceStatus,CATEGORIES,DEFAULT_BANK_INFO} from './domain.js';
+import {DemoStore, emptyState, DEFAULT_SERVICES, DEFAULT_CLIENTS} from './data.js';
+import {money,fullMoney,toPaisa,toPaisaOrZero,today,uid,addDays,formatInvoiceNote,formatWhatsAppNumber,formatMonthYear,amountInWords,validateSalarySlip,balances,summary,activeTransactions,inPeriod,cashflow,expenseGroups,csv,invoiceStatus,CATEGORIES,DEFAULT_BANK_INFO,CURRENCIES,currencyOf,currencyField,accountCurrency,currenciesInUse,settledPaisa,receivedPaisa,nextInvoiceNumber} from './domain.js';
 import {firebaseConfig} from './firebase-config.js';
 
 const $=s=>document.querySelector(s), app=$('#app');
+const escapeText=v=>e(v);
 const e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 const paths={
@@ -81,10 +82,18 @@ function createWorkspaceStore(){
   s.role='owner';
   s.id='metrisolution';
   s.user={email:'metrisolution.team@gmail.com',uid:'company-owner'};
+  // In the browser this is only a placeholder until Firebase connects: no sample records, no writes.
+  // (Node keeps the sample data for the automated screen tests.)
+  if(!globalThis.process?.versions?.node){
+    s.state=emptyState();
+    s.role='viewer';
+    s.pending=true;
+  }
   return s;
 }
 
 let store=createWorkspaceStore(), state=store.state, unsubscribe, period='month', query='', kindFilter='all', accountFilter='all', showReversed=false, menuOpen=false, toastTimer, lastFocus;
+let viewCurrency='PKR';
 let authTab='login', previousAuth={}, showPassword=false, showConfigDrawer=false, serviceFilter='all', clientFilter='all';
 
 function safeStorage(key,value){
@@ -157,6 +166,24 @@ function initial(name){
   return name.split(/\s+/).map(x=>x[0]).slice(0,2).join('').toUpperCase()||'MS';
 }
 
+const currencyOptions=()=>CURRENCIES.map(c=>[c,c]);
+function activeCurrency(){
+  if(!currenciesInUse(state).includes(viewCurrency)) viewCurrency='PKR';
+  return viewCurrency;
+}
+function currencyTabs(){
+  const list=currenciesInUse(state), current=activeCurrency();
+  if(list.length<2) return '';
+  return `<div class="period-control" aria-label="Report currency">${list.map(c=>`<button class="${current===c?'active':''}" data-action="view-currency" data-currency="${c}" aria-pressed="${current===c}">${c}</button>`).join('')}</div>`;
+}
+// Totals of different currencies are never added together; each currency is listed on its own.
+function totalsByCurrency(records,value){
+  const totals={};
+  for(const r of records) totals[currencyOf(r)]=(totals[currencyOf(r)]||0)+value(r);
+  const codes=CURRENCIES.filter(c=>c in totals);
+  return (codes.length?codes:['PKR']).map(c=>fullMoney(totals[c]||0,c)).join('<br>');
+}
+
 const empty=(label,ico='transactions')=>`<div class="empty">${icon(ico)}<p>${e(label)}</p></div>`;
 
 function primary(action,label,ico='plus'){
@@ -171,8 +198,8 @@ function periodTabs(){
   return `<div class="period-control" aria-label="Report period">${[['month','This month'],['30days','30 days'],['year','This year'],['all','All time']].map(([p,l])=>`<button class="${period===p?'active':''}" data-period="${p}" aria-pressed="${period===p}">${l}</button>`).join('')}</div>`;
 }
 
-function statusStrip(tabs=true){
-  return `<div class="status-strip"><span class="status-label"><i class="status-dot live"></i>Cloud workspace · ${e(store.role)} access${!navigator.onLine?' · Offline':''}</span>${tabs?periodTabs():''}</div>`;
+function statusStrip(tabs=true,currencies=false){
+  return `<div class="status-strip"><span class="status-label"><i class="status-dot live"></i>Cloud workspace · ${e(store.role)} access${!navigator.onLine?' · Offline':''}</span>${currencies?currencyTabs():''}${tabs?periodTabs():''}</div>`;
 }
 
 function getSavedConfig(){
@@ -192,6 +219,10 @@ function render(){
     renderLoginPage();
     return;
   }
+  if(store.pending){
+    app.innerHTML=`<div class="boot"><img src="./assets/metrisolution-mark.png" alt=""><p>Connecting to your workspace…</p></div>`;
+    return;
+  }
   renderDashboard(page);
 }
 
@@ -203,7 +234,7 @@ function renderLoginPage(){
   const configStr=previousAuth.config||JSON.stringify(saved?.config||firebaseConfig||{apiKey:'',authDomain:'',projectId:'',appId:''},null,2);
   const isCreate=authTab==='create';
 
-  if(isAuthenticated() && store.mode==='firebase'){
+  if(isAuthenticated() && store.mode==='firebase' && !store.pending){
     app.innerHTML=`<div class="login-view">
       <div class="login-container" style="max-width:540px;display:block">
         <div class="login-form-panel" style="text-align:center;padding:48px 36px">
@@ -427,7 +458,7 @@ function renderDashboard(page){
         ${renderPage(page)}
         <footer class="page-footer">
           <span>© ${new Date().getFullYear()} <strong>MetriSolution Pvt LTD</strong> · Your business, in balance.</span>
-          <span><i class="footer-dot"></i>Firebase workspace &nbsp; · &nbsp; PKR</span>
+          <span><i class="footer-dot"></i>Firebase workspace &nbsp; · &nbsp; ${currenciesInUse(state).join(' / ')}</span>
         </footer>
       </div>
     </main>
@@ -452,34 +483,36 @@ function renderPage(page){
    OVERVIEW PAGE
    ========================================================================== */
 function metric(title,value,ico,tone,note,featured=false){
+  const cur=activeCurrency();
   return `<section class="card metric ${featured?'featured':''}">
     <div class="metric-title">
       <span>${title}</span>
       <span class="metric-icon ${tone}">${icon(ico)}</span>
     </div>
-    <div class="metric-value" title="${fullMoney(value)}">
-      <span class="currency">PKR</span>${money(value).length>10?money(value,true):money(value)}
+    <div class="metric-value" title="${fullMoney(value,cur)}">
+      <span class="currency">${cur}</span>${money(value).length>10?money(value,true):money(value)}
     </div>
     <div class="metric-bottom">
-      ${featured?`<span class="tiny-tag">${state.accounts.length} accounts</span>`:''}
+      ${featured?`<span class="tiny-tag">${state.accounts.filter(a=>currencyOf(a)===cur).length} accounts</span>`:''}
       ${e(note)}
     </div>
   </section>`;
 }
 
 function overview(){
-  const s=summary(state,period);
+  const cur=activeCurrency();
+  const s=summary(state,period,today(),cur);
   return `${intro('Financial overview','A clear picture of what comes in, goes out, and stays.',`
     <a class="btn" href="#services">${icon('layers')}Services &amp; Packages</a>
     <button class="btn" data-action="export">${icon('export')}Export report</button>
     ${primary('add-transaction','Add transaction')}
   `)}
-  ${statusStrip()}
+  ${statusStrip(true,true)}
   <div class="metric-grid">
     ${metric('Available balance',s.balance,'wallet','','Across all accounts · all time',true)}
     ${metric('Total income',s.income,'arrowdown','green',`${s.transactions} entries in selected period`)}
     ${metric('Total expenses',s.expenses,'arrowup','orange','Includes recorded salary payments')}
-    ${metric('Unpaid invoices',s.receivables,'invoice','blue',`${state.invoices.filter(i=>i.paidPaisa<i.amountPaisa).length} invoices · all time`)}
+    ${metric('Unpaid invoices',s.receivables,'invoice','blue',`${state.invoices.filter(i=>currencyOf(i)===cur&&i.paidPaisa<i.amountPaisa).length} invoices · all time`)}
   </div>
   <div class="middle-grid">
     ${cashflowCard()}
@@ -512,7 +545,7 @@ function overview(){
       ${!state.transactions.length?empty('Your first transaction starts the story.'):''}
       <div class="table-footer">
         <span>Cash basis · recorded payments only</span>
-        <span>PKR</span>
+        <span>All currencies</span>
       </div>
     </section>
     ${accountsCompact()}
@@ -520,7 +553,8 @@ function overview(){
 }
 
 function cashflowCard(){
-  const s=summary(state,period), rows=cashflow(state,period);
+  const cur=activeCurrency();
+  const s=summary(state,period,today(),cur), rows=cashflow(state,period,today(),cur);
   let a=0, b=0;
   const points=rows.map(r=>({...r,income:(a+=r.income),expense:(b+=r.expense)}));
   const max=Math.max(a,b,10000)*1.15, W=600, H=178, left=42, right=18, top=15, bottom=27;
@@ -541,13 +575,13 @@ function cashflowCard(){
       </div>
     </div>
     <div class="chart-summary">
-      <div><small>Money in</small><strong>PKR ${money(s.income)}</strong></div>
+      <div><small>Money in</small><strong>${fullMoney(s.income,cur)}</strong></div>
       <div class="divide"></div>
-      <div><small>Money out</small><strong>PKR ${money(s.expenses)}</strong></div>
+      <div><small>Money out</small><strong>${fullMoney(s.expenses,cur)}</strong></div>
       <span class="pill" style="margin-left:auto">${s.surplus>=0?'+':''}${money(s.surplus,true)} surplus</span>
     </div>
     <div class="chart-area">
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative cash flow. Income ${fullMoney(a)}, expenses ${fullMoney(b)}.">
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative cash flow. Income ${fullMoney(a,cur)}, expenses ${fullMoney(b,cur)}.">
         <defs>
           <linearGradient id="income-fill" x1="0" y1="0" x2="0" y2="1">
             <stop stop-color="#7038db" stop-opacity=".18"/>
@@ -578,7 +612,8 @@ function cashflowCard(){
 }
 
 function expenseCard(){
-  const groups=expenseGroups(state,period), total=groups.reduce((a,[,v])=>a+v,0);
+  const cur=activeCurrency();
+  const groups=expenseGroups(state,period,cur), total=groups.reduce((a,[,v])=>a+v,0);
   let offset=0;
   const shown=groups.slice(0,4);
   if(groups.length>4) shown.push(['Other',groups.slice(4).reduce((a,[,v])=>a+v,0)]);
@@ -594,7 +629,7 @@ function expenseCard(){
     <div class="expense-body">
       <div class="donut-area">
         <div class="donut-wrap">
-          <svg viewBox="0 0 140 140" role="img" aria-label="Expense breakdown: ${shown.map(([l,n])=>e(l)+' '+fullMoney(n)).join(', ')}">
+          <svg viewBox="0 0 140 140" role="img" aria-label="Expense breakdown: ${shown.map(([l,n])=>e(l)+' '+fullMoney(n,cur)).join(', ')}">
             <circle cx="70" cy="70" r="54" fill="none" stroke="var(--line)" stroke-width="16"/>
             ${shown.map(([,v],i)=>{
               const pct=v/(total||1)*100, el=`<circle cx="70" cy="70" r="54" fill="none" stroke="${colors[i%colors.length]}" stroke-width="16" pathLength="100" stroke-dasharray="${Math.max(0,pct-.7)} ${100-Math.max(0,pct-.7)}" stroke-dashoffset="${-offset}" transform="rotate(-90 70 70)"/>`;
@@ -605,7 +640,7 @@ function expenseCard(){
           <div class="donut-center">
             <small>Total spent</small>
             <strong>${money(total,true)}</strong>
-            <span class="donut-label">PKR</span>
+            <span class="donut-label">${cur}</span>
           </div>
         </div>
         <div class="expense-legend">
@@ -642,15 +677,15 @@ function accountsCompact(){
           <span class="account-logo ${a.type.toLowerCase()}">${icon(a.type==='Bank'?'bank':a.type==='Cash'?'cash':'wallet')}</span>
           <div>
             <strong>${e(a.name)}</strong>
-            <small>${e(a.type)} account</small>
+            <small>${e(a.type)} account · ${currencyOf(a)}</small>
           </div>
-          <span class="account-balance">${money(b[a.id])}</span>
+          <span class="account-balance">${fullMoney(b[a.id],currencyOf(a))}</span>
         </div>
       `).join('')||empty('Add your first bank or cash account.','wallet')}
     </div>
     <div class="account-footer">
       ${icon('shield')}
-      <span>Balances calculated from your ledger · PKR</span>
+      <span>Balances calculated from your ledger</span>
     </div>
   </section>`;
 }
@@ -673,7 +708,7 @@ function transactionRows(rows,detail=true){
         </div>
       </td>
       <td class="muted">${dateLabel(t.date)}</td>
-      <td class="amount ${neutral?'':isIn?'in':'out'}">${neutral?'':isIn?'+':'−'}${money(t.amountPaisa)}</td>
+      <td class="amount ${neutral?'':isIn?'in':'out'}">${neutral?'':isIn?'+':'−'}${fullMoney(t.amountPaisa,accountCurrency(state,t.accountId))}</td>
       <td><span class="badge ${reversed?'reversed':t.kind}">${reversed?'Reversed':kindNames[t.kind]}</span></td>
       ${detail?`
         <td class="muted">${e(accountName(t.accountId))}${neutral?' → '+e(accountName(t.toAccountId)):''}</td>
@@ -742,8 +777,8 @@ function servicesPage(){
               </div>
               <p class="package-desc">${e(pkg.description)}</p>
               <div class="package-footer">
-                <span class="package-price">${fullMoney(pkg.pricePaisa)}</span>
-                <button class="package-btn" data-action="invoice-with-package" data-desc="${e(srv.name+' · '+pkg.name)}" data-rate="${pkg.pricePaisa/100}">
+                <span class="package-price">${fullMoney(pkg.pricePaisa,currencyOf(pkg))}</span>
+                <button class="package-btn" data-action="invoice-with-package" data-desc="${e(srv.name+' · '+pkg.name)}" data-rate="${pkg.pricePaisa/100}" data-currency="${currencyOf(pkg)}">
                   ${icon('invoice')}Bill this ${icon('arrow')}
                 </button>
               </div>
@@ -779,8 +814,8 @@ function getInvoiceWhatsAppUrl(i){
     `📄 *Invoice #:* ${i.number}\n` +
     `📅 *Issue Date:* ${dateLabel(i.issued)}\n` +
     `⏰ *Due Date:* ${dateLabel(i.due)}\n` +
-    `💰 *Total Amount:* PKR ${money(i.amountPaisa)}\n` +
-    (balancePaisa > 0 ? `⚠️ *Balance Due:* PKR ${money(balancePaisa)}\n` : `✅ *Status:* Fully Paid\n`) +
+    `💰 *Total Amount:* ${fullMoney(i.amountPaisa,currencyOf(i))}\n` +
+    (balancePaisa > 0 ? `⚠️ *Balance Due:* ${fullMoney(balancePaisa,currencyOf(i))}\n` : `✅ *Status:* Fully Paid\n`) +
     `\n🏦 *Bank Transfer Details:*\n` +
     `Bank Name: *${bank.bankName || 'United Bank Limited'}*\n` +
     `Account Title: *${bank.accountTitle || 'AbdulQadir'}*\n` +
@@ -795,10 +830,6 @@ function getInvoiceWhatsAppUrl(i){
 }
 
 function invoicesPage(){
-  const invoiced=state.invoices.reduce((a,i)=>a+i.amountPaisa,0);
-  const received=state.invoices.reduce((a,i)=>a+i.paidPaisa,0);
-  const outstanding=state.invoices.reduce((a,i)=>a+i.amountPaisa-i.paidPaisa,0);
-
   return `${intro('Invoices &amp; receivables','Keep track of client balances, payment terms and official PDF invoices.',`
     <a class="btn" href="#clients">${icon('user')}Clients &amp; Retainers</a>
     <a class="btn" href="#services">${icon('layers')}Services &amp; Packages</a>
@@ -807,13 +838,13 @@ function invoicesPage(){
   ${statusStrip(false)}
   <div class="report-stats">
     ${[
-      ['Invoiced',invoiced,'blue'],
-      ['Received',received,'green'],
-      ['Outstanding',outstanding,'orange']
+      ['Invoiced',totalsByCurrency(state.invoices,i=>i.amountPaisa),'blue'],
+      ['Received',totalsByCurrency(state.invoices,i=>i.paidPaisa),'green'],
+      ['Outstanding',totalsByCurrency(state.invoices,i=>i.amountPaisa-i.paidPaisa),'orange']
     ].map(([l,n,c])=>`
       <section class="card settings-card" style="border-top:3px solid var(--${c})">
         <p class="muted small">${l} · all time</p>
-        <div class="report-number">${fullMoney(n)}</div>
+        <div class="report-number">${n}</div>
       </section>
     `).join('')}
   </div>
@@ -834,7 +865,7 @@ function invoicesPage(){
           <tr>
             <th>INVOICE / CLIENT</th>
             <th>DUE DATE (AUTO 15D)</th>
-            <th>TOTAL · PKR</th>
+            <th>TOTAL</th>
             <th>OUTSTANDING</th>
             <th>STATUS</th>
             <th>ACTIONS</th>
@@ -846,11 +877,11 @@ function invoicesPage(){
               <td>
                 <button class="link-button invoice-number" data-action="view-invoice" data-id="${i.id}"># ${e(i.number)}</button>
                 <div class="muted small">${e(i.client)} ${i.isMonthlyRecurring?`<span class="pill" style="font-size:10px;background:var(--purple-subtle);color:var(--purple);margin-left:4px">Monthly Retainer</span>`:''}</div>
-                ${i.discountPaisa>0?`<div class="muted small" style="color:#e11d48">Discount: PKR ${money(i.discountPaisa)}</div>`:''}
+                ${i.discountPaisa>0?`<div class="muted small" style="color:#e11d48">Discount: ${fullMoney(i.discountPaisa,currencyOf(i))}</div>`:''}
               </td>
               <td class="muted">${dateLabel(i.due)}</td>
-              <td class="amount">${money(i.amountPaisa)}</td>
-              <td class="amount ${i.paidPaisa<i.amountPaisa?'out':''}">${money(i.amountPaisa-i.paidPaisa)}</td>
+              <td class="amount">${fullMoney(i.amountPaisa,currencyOf(i))}</td>
+              <td class="amount ${i.paidPaisa<i.amountPaisa?'out':''}">${fullMoney(i.amountPaisa-i.paidPaisa,currencyOf(i))}</td>
               <td><span class="badge ${invoiceStatus(i)}">${invoiceStatus(i)}</span></td>
               <td>
                 <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
@@ -891,7 +922,7 @@ function clientsPage(){
   const allClients = state.clients || [];
   const monthlyClients = allClients.filter(c => c.type === 'monthly');
   const projectClients = allClients.filter(c => c.type === 'one-time');
-  const mrrPaisa = monthlyClients.filter(c => c.status === 'active').reduce((a, c) => a + (c.monthlyRatePaisa || 0), 0);
+  const mrr = totalsByCurrency(monthlyClients.filter(c => c.status === 'active'), c => c.monthlyRatePaisa || 0);
 
   const displayedClients = clientFilter === 'monthly' ? monthlyClients :
     clientFilter === 'one-time' ? projectClients : allClients;
@@ -905,7 +936,7 @@ function clientsPage(){
   <div class="report-stats">
     <section class="card settings-card" style="border-top:3px solid var(--purple)">
       <p class="muted small">Monthly Recurring Revenue (MRR)</p>
-      <div class="report-number">${fullMoney(mrrPaisa)}<span style="font-size:13px;font-weight:500;color:var(--muted)"> / month</span></div>
+      <div class="report-number">${mrr}<span style="font-size:13px;font-weight:500;color:var(--muted)"> / month</span></div>
     </section>
     <section class="card settings-card" style="border-top:3px solid var(--blue)">
       <p class="muted small">Active Monthly Retainers</p>
@@ -977,7 +1008,7 @@ function clientsPage(){
                 </td>
                 <td>
                   <strong>${e(c.serviceName || (c.type==='monthly'?'Monthly Retainer':'Custom Project'))}</strong>
-                  ${c.monthlyDiscountPaisa > 0 ? `<div class="muted small" style="color:#e11d48">Discount: PKR ${money(c.monthlyDiscountPaisa)}/mo</div>` : ''}
+                  ${c.monthlyDiscountPaisa > 0 ? `<div class="muted small" style="color:#e11d48">Discount: ${fullMoney(c.monthlyDiscountPaisa,currencyOf(c))}/mo</div>` : ''}
                 </td>
                 <td>
                   ${c.type==='monthly' ? `
@@ -989,7 +1020,7 @@ function clientsPage(){
                   `}
                 </td>
                 <td class="amount">
-                  ${c.type==='monthly' ? `<strong>PKR ${money(c.monthlyRatePaisa)}</strong><span class="muted small">/mo</span>` : '<span class="muted">Per Milestone</span>'}
+                  ${c.type==='monthly' ? `<strong>${fullMoney(c.monthlyRatePaisa,currencyOf(c))}</strong><span class="muted small">/mo</span>` : '<span class="muted">Per Milestone</span>'}
                 </td>
                 <td>
                   <div style="display:flex;flex-direction:column;gap:4px">
@@ -1028,7 +1059,8 @@ function showAddClient(clientId = null){
   services.forEach(s=>{
     (s.packages||[]).forEach(p=>{
       flatPackages.push({
-        label: `${s.name} · ${p.name} (PKR ${money(p.pricePaisa)} / ${p.billing||'Billing'})`,
+        label: `${s.name} · ${p.name} (${fullMoney(p.pricePaisa,currencyOf(p))} / ${p.billing||'Billing'})`,
+        currency: currencyOf(p),
         name: `${s.name} - ${p.name}`,
         rate: (p.pricePaisa/100).toFixed(2)
       });
@@ -1085,13 +1117,15 @@ function showAddClient(clientId = null){
         <input id="f-service-name" name="serviceName" value="${e(client?.serviceName||'Digital Marketing Package MetGrow')}" placeholder="e.g. Social Media Marketing or Website Maintenance">
       </div>
 
+      ${select('Billing currency','currency',currencyOptions(),currencyOf(client))}
+
       <div class="form-grid">
         <div class="field">
-          <label for="f-monthly-rate">Monthly Fee (PKR)</label>
+          <label for="f-monthly-rate">Monthly Fee</label>
           <input id="f-monthly-rate" name="monthlyRate" type="number" min="1" step="0.01" value="${client?.monthlyRatePaisa?(client.monthlyRatePaisa/100).toFixed(2):'25000.00'}" required>
         </div>
         <div class="field">
-          <label for="f-monthly-discount">Monthly Discount (PKR)</label>
+          <label for="f-monthly-discount">Monthly Discount</label>
           <input id="f-monthly-discount" name="monthlyDiscount" type="number" min="0" step="0.01" value="${client?.monthlyDiscountPaisa?(client.monthlyDiscountPaisa/100).toFixed(2):'0.00'}">
         </div>
       </div>
@@ -1144,6 +1178,7 @@ function showAddClient(clientId = null){
         monthlyRatePaisa: monthlyRatePaisa,
         monthlyDiscountPaisa: monthlyDiscountPaisa,
         billingDay: 1,
+        ...(d.get('currency')!=='PKR'||client?.currency?{currency:d.get('currency')}:{}),
         paymentTerms: d.get('paymentTerms')?.trim() || 'Net 15',
         autoInvoice: d.get('autoInvoice') === 'on',
         notes: d.get('notes')?.trim() || ''
@@ -1175,6 +1210,8 @@ function showAddClient(clientId = null){
         const rateInp = $('#f-monthly-rate');
         if(srvInp) srvInp.value = pkg.name;
         if(rateInp) rateInp.value = pkg.rate;
+        const curInp = $('#f-currency');
+        if(curInp) curInp.value = pkg.currency;
       }
     }
   });
@@ -1211,7 +1248,7 @@ function transactionsPage(){
           <tr>
             <th>TRANSACTION</th>
             <th>DATE</th>
-            <th>AMOUNT · PKR</th>
+            <th>AMOUNT</th>
             <th>TYPE</th>
             <th>ACCOUNT</th>
             <th></th>
@@ -1254,14 +1291,14 @@ function accountsPage(){
         </div>
         <h2>${e(a.name)}</h2>
         <p class="muted small">Current account balance</p>
-        <div class="big-balance"><span class="muted small" style="font-size:14px">PKR</span> ${money(b[a.id])}</div>
+        <div class="big-balance"><span class="muted small" style="font-size:14px">${currencyOf(a)}</span> ${money(b[a.id])}</div>
         <div class="account-breakdown">
           <span>Opening balance</span>
-          <strong>${fullMoney(a.openingPaisa)}</strong>
+          <strong>${fullMoney(a.openingPaisa,currencyOf(a))}</strong>
         </div>
         <div class="account-breakdown" style="margin-top:10px">
           <span>Net movement</span>
-          <strong class="${b[a.id]-a.openingPaisa>=0?'positive':'negative'}">${fullMoney(b[a.id]-a.openingPaisa)}</strong>
+          <strong class="${b[a.id]-a.openingPaisa>=0?'positive':'negative'}">${fullMoney(b[a.id]-a.openingPaisa,currencyOf(a))}</strong>
         </div>
       </section>
     `).join('')}
@@ -1298,18 +1335,18 @@ function teamPage(){
         </div>
         <div class="salary-row">
           <span>Monthly salary</span>
-          <strong>${fullMoney(emp.salaryPaisa)}</strong>
+          <strong>${fullMoney(emp.salaryPaisa,currencyOf(emp))}</strong>
         </div>
         <div class="salary-row">
           <span>Paid this month</span>
-          <strong class="positive">${fullMoney(paid)}</strong>
+          <strong class="positive">${fullMoney(paid,currencyOf(emp))}</strong>
         </div>
         <div class="salary-progress">
           <span style="width:${emp.salaryPaisa?Math.min(100,paid/emp.salaryPaisa*100):0}%"></span>
         </div>
         <div class="salary-row">
           <span>Remaining this month</span>
-          <strong>${fullMoney(due)}</strong>
+          <strong>${fullMoney(due,currencyOf(emp))}</strong>
         </div>
         <div style="display:flex;gap:8px;margin-top:10px;">
           ${canWrite()?`
@@ -1368,7 +1405,7 @@ function teamPage(){
                 </td>
                 <td>${new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric'}).format(new Date(s.issueDate+'T12:00:00Z'))}</td>
                 <td style="text-align:right;font-weight:700;color:var(--ink)">
-                  ${fullMoney(s.netSalaryPaisa)}
+                  ${fullMoney(s.netSalaryPaisa,currencyOf(s))}
                 </td>
                 <td>
                   ${s.deductFromAccount ? `
@@ -1424,17 +1461,18 @@ function teamPage(){
    REPORTS PAGE
    ========================================================================== */
 function reportsPage(){
-  const s=summary(state,period), tx=activeTransactions(state).filter(t=>inPeriod(t,period));
+  const cur=activeCurrency();
+  const s=summary(state,period,today(),cur), tx=activeTransactions(state).filter(t=>accountCurrency(state,t.accountId)===cur&&inPeriod(t,period));
   return `${intro('Business reports','The numbers that help you make your next decision.',`
     <button class="btn" data-action="print">${icon('print')}Print / PDF</button>
     <button class="btn primary" data-action="export">${icon('export')}Export report</button>
   `)}
-  ${statusStrip()}
+  ${statusStrip(true,true)}
   <div class="report-stats">
     ${[['Operating income',s.income],['Operating expenses',s.expenses],['Operating surplus',s.surplus]].map(([l,n])=>`
       <section class="card settings-card">
         <span class="muted small">${l}</span>
-        <div class="report-number ${l.includes('surplus')?(n>=0?'positive':'negative'):''}">${fullMoney(n)}</div>
+        <div class="report-number ${l.includes('surplus')?(n>=0?'positive':'negative'):''}">${fullMoney(n,cur)}</div>
       </section>
     `).join('')}
   </div>
@@ -1451,7 +1489,7 @@ function reportsPage(){
       <thead>
         <tr>
           <th>MOVEMENT</th>
-          <th style="text-align:right">AMOUNT · PKR</th>
+          <th style="text-align:right">AMOUNT · ${cur}</th>
         </tr>
       </thead>
       <tbody>
@@ -1461,6 +1499,7 @@ function reportsPage(){
           ['Owner contributions',s.funding],
           ['Owner withdrawals',-s.drawings],
           ['Net cash movement',s.income-s.expenses+s.funding-s.drawings],
+          // Money exchanged to or from another currency is a transfer, so it shows in balances only.
           ['Current total cash · all dates',s.balance],
           ['Outstanding invoices · all dates',s.receivables]
         ].map(([l,n])=>`
@@ -1632,12 +1671,14 @@ function ensureAccounts(){
 /* ==========================================================================
    INVOICE GENERATOR & PREVIEW SYSTEM (EXACT INVOICE-GENERATOR.COM STYLE)
    ========================================================================== */
-function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId='', editInvoiceId=null){
+function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId='', editInvoiceId=null, defaultCurrency=''){
   if(!canWrite()) return;
   const editInv = editInvoiceId ? (state.invoices||[]).find(i => i.id === editInvoiceId) : null;
   const bank = editInv?.bankInfo || state.company.bankInfo || DEFAULT_BANK_INFO;
   const services = state.services || DEFAULT_SERVICES;
-  const nextNum = '0' + (state.invoices.length + 231);
+  const nextNum = nextInvoiceNumber(state.invoices);
+  const startCurrency = editInv ? currencyOf(editInv) : defaultCurrency || currencyOf((state.clients||[]).find(c=>c.id===defaultClientId));
+  const currencyLocked = !!editInv && editInv.paidPaisa > 0;
   const defaultDueDate = addDays(today(), 15);
   const selectedClientId = editInv ? (editInv.clientId || '') : defaultClientId;
 
@@ -1645,7 +1686,8 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
   services.forEach(s=>{
     (s.packages||[]).forEach(p=>{
       flatPackages.push({
-        label: `${s.name} · ${p.name} (PKR ${money(p.pricePaisa)})`,
+        label: `${s.name} · ${p.name} (${fullMoney(p.pricePaisa,currencyOf(p))})`,
+        currency: currencyOf(p),
         desc: `${s.name} - ${p.name}`,
         rate: (p.pricePaisa/100).toFixed(2)
       });
@@ -1661,7 +1703,7 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
       initialItems = [{ description: editInv.title, quantity: 1, ratePaisa: singleAmt, amountPaisa: singleAmt }];
     }
   } else {
-    const singleRate = defaultRate ? toPaisa(defaultRate) : 2500000;
+    const singleRate = defaultRate ? toPaisa(defaultRate) : startCurrency==='PKR' ? 2500000 : 0;
     initialItems = [{
       description: defaultItemDesc || 'Digital Marketing Package MetGrow',
       quantity: 1,
@@ -1684,6 +1726,12 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
 
     <div class="form-grid">
       ${field('Invoice #','number','text',editInv ? editInv.number : nextNum,'required')}
+      <div class="field">
+        <label for="f-invoice-currency">Currency</label>
+        <select id="f-invoice-currency" name="currency" ${currencyLocked?'disabled title="Payments are already recorded in this currency"':''}>
+          ${CURRENCIES.map(c=>`<option value="${c}" ${c===startCurrency?'selected':''}>${c}</option>`).join('')}
+        </select>
+      </div>
       ${field('Issue Date','issued','date',editInv ? editInv.issued : today(),'required')}
       ${field('Due Date (Auto 15 Days)','due','date',editInv ? editInv.due : defaultDueDate,'required')}
       ${field('Payment Terms','paymentTerms','text',editInv ? (editInv.paymentTerms||'Net 15') : 'Net 15','placeholder="e.g. Net 15 or 1872"')}
@@ -1713,7 +1761,7 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
           <tr>
             <th style="width:50%">ITEM / DESCRIPTION</th>
             <th style="width:15%">QTY</th>
-            <th style="width:20%">RATE (PKR)</th>
+            <th style="width:20%">RATE</th>
             <th style="width:15%">AMOUNT</th>
             <th></th>
           </tr>
@@ -1723,8 +1771,8 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
             <tr class="line-item-row">
               <td><input class="item-desc" name="itemDesc[]" required placeholder="Description of service or product" value="${e(item.description)}"></td>
               <td><input class="item-qty" name="itemQty[]" type="number" min="1" step="1" value="${item.quantity || 1}" required style="text-align:center"></td>
-              <td><input class="item-rate" name="itemRate[]" type="number" min="0.01" step="0.01" value="${((item.ratePaisa || item.amountPaisa) / 100).toFixed(2)}" required style="text-align:right"></td>
-              <td class="item-amount" style="font-weight:750;text-align:right">PKR ${money(item.amountPaisa || ((item.quantity||1)*(item.ratePaisa||item.amountPaisa)))}</td>
+              <td><input class="item-rate" name="itemRate[]" type="number" min="0.01" step="0.01" value="${(item.ratePaisa || item.amountPaisa) ? ((item.ratePaisa || item.amountPaisa) / 100).toFixed(2) : ''}" required style="text-align:right"></td>
+              <td class="item-amount" style="font-weight:750;text-align:right">${fullMoney(item.amountPaisa || ((item.quantity||1)*(item.ratePaisa||item.amountPaisa)),startCurrency)}</td>
               <td style="text-align:center"><button type="button" class="icon-button btn-remove-line" aria-label="Remove">${icon('trash')}</button></td>
             </tr>
           `).join('')}
@@ -1736,15 +1784,15 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
       <div class="creator-subtotal-box">
         <div class="line-sum">
           <span>Subtotal:</span>
-          <strong id="calc-subtotal">PKR 0.00</strong>
+          <strong id="calc-subtotal">0.00</strong>
         </div>
         <div class="line-sum" style="align-items:center">
-          <label style="font-size:12px;color:var(--muted)">Discount (PKR):</label>
+          <label style="font-size:12px;color:var(--muted)">Discount:</label>
           <input id="calc-discount-input" name="discountAmount" type="number" min="0" step="0.01" value="${editInv ? ((editInv.discountPaisa || 0) / 100).toFixed(2) : '0.00'}" style="width:110px;height:28px;text-align:right;font-size:12px">
         </div>
         <div class="line-sum total-line">
           <span>Total:</span>
-          <strong id="calc-total">PKR 0.00</strong>
+          <strong id="calc-total">0.00</strong>
         </div>
         <div class="line-sum">
           <label style="font-size:12px;color:var(--muted)">Amount Paid:</label>
@@ -1756,7 +1804,7 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
         </div>
         <div class="line-sum due-line">
           <span>Balance Due:</span>
-          <strong id="calc-balance-due">PKR 0.00</strong>
+          <strong id="calc-balance-due">0.00</strong>
         </div>
       </div>
     </div>
@@ -1809,13 +1857,15 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
       const netTotalPaisa = Math.max(0, totalPaisa - discountPaisa);
 
       const pickedClientId = $('#quick-client-picker')?.value || '';
+      const currency = currencyLocked ? currencyOf(editInv) : d.get('currency');
 
       if (editInv) {
         if (netTotalPaisa < (editInv.paidPaisa || 0)) {
-          throw new Error(`Invoice total (PKR ${money(netTotalPaisa)}) cannot be less than already received payment (PKR ${money(editInv.paidPaisa)}).`);
+          throw new Error(`Invoice total (${fullMoney(netTotalPaisa,currency)}) cannot be less than already received payment (${fullMoney(editInv.paidPaisa,currency)}).`);
         }
         const invoiceUpdates = {
           number: d.get('number').trim() || editInv.number,
+          ...(currency!=='PKR'||editInv.currency?{currency}:{}),
           clientId: pickedClientId || editInv.clientId || '',
           client: d.get('client').trim(),
           email: d.get('email').trim(),
@@ -1851,6 +1901,7 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
 
         const invoiceData = {
           number: d.get('number').trim() || ('MS-' + uid().slice(0, 8).toUpperCase()),
+          ...currencyField(currency),
           clientId: pickedClientId,
           client: d.get('client').trim(),
           email: d.get('email').trim(),
@@ -1875,16 +1926,18 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
           }
         };
 
-        await store.addInvoice(invoiceData);
+        const newId = await store.addInvoice(invoiceData);
         closeModal();
         toast('Invoice #' + invoiceData.number + ' created successfully.');
         render();
-        viewInvoice(state.invoices[state.invoices.length-1].id);
+        viewInvoice(newId);
       }
     }
   });
 
   /* Line items calculation bindings */
+  const invoiceCurrency = () => $('#f-invoice-currency')?.value || startCurrency;
+  const inCurrency = n => invoiceCurrency() + ' ' + new Intl.NumberFormat('en-PK',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
   const recalc = () => {
     let subtotal = 0;
     const rows = $('#modal-root').querySelectorAll('.line-item-row');
@@ -1894,7 +1947,7 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
       const amt = q * rateVal;
       subtotal += amt;
       const amtEl = r.querySelector('.item-amount');
-      if(amtEl) amtEl.textContent = 'PKR ' + new Intl.NumberFormat('en-PK',{minimumFractionDigits:2,maximumFractionDigits:2}).format(amt);
+      if(amtEl) amtEl.textContent = inCurrency(amt);
     });
 
     const rawDiscount = Number($('#calc-discount-input')?.value)||0;
@@ -1904,12 +1957,17 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
     const paidVal = Math.min(rawPaid, netTotal);
     const dueVal = Math.max(0, netTotal - paidVal);
 
-    if($('#calc-subtotal')) $('#calc-subtotal').textContent = 'PKR ' + new Intl.NumberFormat('en-PK',{minimumFractionDigits:2,maximumFractionDigits:2}).format(subtotal);
-    if($('#calc-total')) $('#calc-total').textContent = 'PKR ' + new Intl.NumberFormat('en-PK',{minimumFractionDigits:2,maximumFractionDigits:2}).format(netTotal);
-    if($('#calc-balance-due')) $('#calc-balance-due').textContent = 'PKR ' + new Intl.NumberFormat('en-PK',{minimumFractionDigits:2,maximumFractionDigits:2}).format(dueVal);
+    if($('#calc-subtotal')) $('#calc-subtotal').textContent = inCurrency(subtotal);
+    if($('#calc-total')) $('#calc-total').textContent = inCurrency(netTotal);
+    if($('#calc-balance-due')) $('#calc-balance-due').textContent = inCurrency(dueVal);
   };
 
-  $('#modal-root').addEventListener('input', ev => {
+  $('#f-invoice-currency')?.addEventListener('change', () => {
+    recalc();
+    toast('Currency changed. Amounts are not converted, so please check each rate.');
+  });
+
+  $('#invoice-builder-form')?.addEventListener('input', ev => {
     if(ev.target.matches('.item-qty, .item-rate, #calc-paid-input, #calc-discount-input')) recalc();
   });
 
@@ -1937,6 +1995,13 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
       if(emailInp) emailInp.value = cl.email || '';
       if(phoneInp) phoneInp.value = cl.phone || '';
       if(noteInp) noteInp.value = cl.serviceName || (cl.type==='monthly'?'Monthly Retainer':'One-Time Project');
+      const curInp = $('#f-invoice-currency');
+      if(curInp && !curInp.disabled){
+        // A rate typed for one currency must not silently carry over to another.
+        if(curInp.value !== currencyOf(cl) && !editInv) $('#modal-root').querySelectorAll('.item-rate').forEach(x=>x.value='');
+        curInp.value = currencyOf(cl);
+        recalc();
+      }
       if(cl.paymentTerms){
         const termsInp = $('#modal-root input[name="paymentTerms"]');
         if(termsInp) termsInp.value = cl.paymentTerms;
@@ -1968,13 +2033,13 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
     tr.innerHTML = `<td><input class="item-desc" name="itemDesc[]" required placeholder="Description of service"></td>
       <td><input class="item-qty" name="itemQty[]" type="number" min="1" step="1" value="1" required style="text-align:center"></td>
       <td><input class="item-rate" name="itemRate[]" type="number" min="0.01" step="0.01" value="0.00" required style="text-align:right"></td>
-      <td class="item-amount" style="font-weight:750;text-align:right">PKR 0.00</td>
+      <td class="item-amount" style="font-weight:750;text-align:right"></td>
       <td style="text-align:center"><button type="button" class="icon-button btn-remove-line" aria-label="Remove">${icon('trash')}</button></td>`;
     $('#line-items-body')?.appendChild(tr);
     recalc();
   });
 
-  $('#modal-root').addEventListener('click', ev=>{
+  $('#invoice-builder-form')?.addEventListener('click', ev=>{
     const btn = ev.target.closest('.btn-remove-line');
     if(btn){
       const rows = $('#modal-root').querySelectorAll('.line-item-row');
@@ -1996,11 +2061,12 @@ function showInvoiceCreator(defaultItemDesc='', defaultRate='', defaultClientId=
         tr.className = 'line-item-row';
         tr.innerHTML = `<td><input class="item-desc" name="itemDesc[]" required value="${e(selectedPkg.desc)}"></td>
           <td><input class="item-qty" name="itemQty[]" type="number" min="1" step="1" value="1" required style="text-align:center"></td>
-          <td><input class="item-rate" name="itemRate[]" type="number" min="0.01" step="0.01" value="${selectedPkg.rate}" required style="text-align:right"></td>
-          <td class="item-amount" style="font-weight:750;text-align:right">PKR ${selectedPkg.rate}</td>
+          <td><input class="item-rate" name="itemRate[]" type="number" min="0.01" step="0.01" value="${selectedPkg.currency===invoiceCurrency()?selectedPkg.rate:''}" required style="text-align:right"></td>
+          <td class="item-amount" style="font-weight:750;text-align:right"></td>
           <td style="text-align:center"><button type="button" class="icon-button btn-remove-line" aria-label="Remove">${icon('trash')}</button></td>`;
         $('#line-items-body')?.appendChild(tr);
         recalc();
+        if(selectedPkg.currency!==invoiceCurrency()) toast(`This package is priced in ${selectedPkg.currency}. Enter the ${invoiceCurrency()} rate.`);
         ev.target.value = '';
       }
     }
@@ -2021,6 +2087,7 @@ function officialInvoiceMarkup(i){
   const discountPaisa = i.discountPaisa || 0;
   const balanceDue = Math.max(0, i.amountPaisa - i.paidPaisa);
   const noteText = formatInvoiceNote(bank.note, i.number);
+  const cur = currencyOf(i);
 
   return `<div class="invoice-sheet-wrap">
     <div class="inv-top-row">
@@ -2051,7 +2118,7 @@ function officialInvoiceMarkup(i){
 
         <div class="inv-balance-banner">
           <span>Balance Due:</span>
-          <strong>PKR ${money(balanceDue)}</strong>
+          <strong>${fullMoney(balanceDue,cur)}</strong>
         </div>
       </div>
     </div>
@@ -2077,8 +2144,8 @@ function officialInvoiceMarkup(i){
           <tr>
             <td style="font-weight:600">${e(it.description)}</td>
             <td style="text-align:center">${it.quantity||1}</td>
-            <td style="text-align:right">PKR ${money(it.ratePaisa||it.amountPaisa)}</td>
-            <td style="text-align:right;font-weight:700">PKR ${money(it.amountPaisa)}</td>
+            <td style="text-align:right">${fullMoney(it.ratePaisa||it.amountPaisa,cur)}</td>
+            <td style="text-align:right;font-weight:700">${fullMoney(it.amountPaisa,cur)}</td>
           </tr>
         `).join('')}
       </tbody>
@@ -2087,21 +2154,21 @@ function officialInvoiceMarkup(i){
     <div class="inv-summary-block">
       <div class="inv-summary-row">
         <span>Subtotal:</span>
-        <strong>PKR ${money(subtotalPaisa)}</strong>
+        <strong>${fullMoney(subtotalPaisa,cur)}</strong>
       </div>
       ${discountPaisa > 0 ? `
         <div class="inv-summary-row discount-row" style="color:#e11d48">
           <span>Discount:</span>
-          <strong>- PKR ${money(discountPaisa)}</strong>
+          <strong>- ${fullMoney(discountPaisa,cur)}</strong>
         </div>
       ` : ''}
       <div class="inv-summary-row total-row" style="border-top:1px solid #e5e7eb;padding-top:6px">
         <span>Total:</span>
-        <strong style="font-size:15px;color:#111">PKR ${money(i.amountPaisa)}</strong>
+        <strong style="font-size:15px;color:#111">${fullMoney(i.amountPaisa,cur)}</strong>
       </div>
       <div class="inv-summary-row">
         <span>Amount Paid:</span>
-        <strong>PKR ${money(i.paidPaisa)}</strong>
+        <strong>${fullMoney(i.paidPaisa,cur)}</strong>
       </div>
     </div>
 
@@ -2275,6 +2342,7 @@ function downloadInvoice(id){
 function officialSalarySlipMarkup(slip){
   const companyName = state.company.name || 'MetriSolution Pvt LTD';
   const period = slip.periodLabel || formatMonthYear(slip.month);
+  const cur = currencyOf(slip);
 
   return `<div class="salary-slip-sheet-wrap" id="salary-slip-sheet-${slip.id}">
     <div class="slip-header">
@@ -2329,7 +2397,7 @@ function officialSalarySlipMarkup(slip){
       <div class="slip-col slip-earnings-col">
         <div class="slip-col-header">
           <span>EARNINGS</span>
-          <span>AMOUNT (PKR)</span>
+          <span>AMOUNT (${cur})</span>
         </div>
         <table class="slip-table">
           <tbody>
@@ -2345,7 +2413,7 @@ function officialSalarySlipMarkup(slip){
           <tfoot>
             <tr class="slip-subtotal-row">
               <td><strong>Gross Earnings</strong></td>
-              <td class="num"><strong>PKR ${money(slip.grossPaisa)}</strong></td>
+              <td class="num"><strong>${fullMoney(slip.grossPaisa,cur)}</strong></td>
             </tr>
           </tfoot>
         </table>
@@ -2354,7 +2422,7 @@ function officialSalarySlipMarkup(slip){
       <div class="slip-col slip-deductions-col">
         <div class="slip-col-header">
           <span>DEDUCTIONS</span>
-          <span>AMOUNT (PKR)</span>
+          <span>AMOUNT (${cur})</span>
         </div>
         <table class="slip-table">
           <tbody>
@@ -2367,7 +2435,7 @@ function officialSalarySlipMarkup(slip){
           <tfoot>
             <tr class="slip-subtotal-row">
               <td><strong>Total Deductions</strong></td>
-              <td class="num"><strong>PKR ${money(slip.totalDeductionsPaisa || 0)}</strong></td>
+              <td class="num"><strong>${fullMoney(slip.totalDeductionsPaisa || 0,cur)}</strong></td>
             </tr>
           </tfoot>
         </table>
@@ -2377,11 +2445,11 @@ function officialSalarySlipMarkup(slip){
     <div class="slip-net-banner">
       <div class="slip-net-left">
         <div class="slip-net-label">NET TAKE-HOME SALARY</div>
-        <div class="slip-words">${e(amountInWords(slip.netSalaryPaisa))}</div>
+        <div class="slip-words">${e(amountInWords(slip.netSalaryPaisa,cur))}</div>
         ${slip.notes ? `<div class="slip-note-text"><strong>Note:</strong> ${e(slip.notes)}</div>` : ''}
       </div>
       <div class="slip-net-right">
-        <div class="slip-net-amount">PKR ${money(slip.netSalaryPaisa)}</div>
+        <div class="slip-net-amount">${fullMoney(slip.netSalaryPaisa,cur)}</div>
         <div class="slip-paid-stamp">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="m9 16.17 9.83-9.83 1.41 1.41L9 19 3.59 13.59 5 12.17l4 4Z"/></svg>
           PAID &amp; SETTLED
@@ -2563,11 +2631,11 @@ function getSalarySlipWhatsAppUrl(slip){
     `💼 *Role:* ${slip.role || 'Team Member'}\n` +
     `📅 *Pay Period:* ${monthName}\n` +
     `🧾 *Slip Ref:* #${slip.slipNumber}\n` +
-    `💰 *Basic Salary:* PKR ${basic}\n` +
-    (slip.grossPaisa !== slip.basicPaisa ? `📈 *Gross Earnings:* PKR ${gross}\n` : '') +
-    (deductions !== '0.00' && deductions !== '0' ? `📉 *Deductions:* PKR ${deductions}\n` : '') +
+    `💰 *Basic Salary:* ${currencyOf(slip)} ${basic}\n` +
+    (slip.grossPaisa !== slip.basicPaisa ? `📈 *Gross Earnings:* ${currencyOf(slip)} ${gross}\n` : '') +
+    (deductions !== '0.00' && deductions !== '0' ? `📉 *Deductions:* ${currencyOf(slip)} ${deductions}\n` : '') +
     `━━━━━━━━━━━━━━━━━━━━━\n` +
-    `✅ *NET TAKE-HOME:* PKR ${net}\n` +
+    `✅ *NET TAKE-HOME:* ${currencyOf(slip)} ${net}\n` +
     `🏛️ *Payment Status:* PAID & SETTLED\n` +
     `━━━━━━━━━━━━━━━━━━━━━\n` +
     `_This is an official computer-generated digital payslip issued by ${company}._`;
@@ -2610,6 +2678,9 @@ function showCreateSalarySlip(employeeId = '', prefill = {}){
   const count = (state.salarySlips || []).length + 1;
   const defaultSlipNumber = prefill.slipNumber || ('MS-PAY-' + selectedMonth.replace('-', '') + '-' + String(count).padStart(3, '0'));
 
+  const accountsIn = code => state.accounts.filter(a=>currencyOf(a)===code).map(a=>[a.id,a.name]);
+  const startCur = currencyOf(defaultEmp);
+
   modal('Generate Digital Salary Slip', 'Official company payslip for team members with optional cashbook deduction.', `
     <form id="salary-slip-form">
       <div class="form-grid">
@@ -2618,11 +2689,11 @@ function showCreateSalarySlip(employeeId = '', prefill = {}){
         ${field('Pay month / period', 'month', 'month', selectedMonth, 'required')}
         ${field('Issue date', 'issueDate', 'date', prefill.issueDate || today(), 'required')}
         ${select('Payment mode (shown on slip)', 'paymentMode', [['Bank Transfer','Bank Transfer'],['Cash','Cash'],['Cheque','Cheque'],['Digital Wallet','Digital Wallet'],['Online Transfer','Online Transfer']], prefill.paymentMode || 'Bank Transfer')}
-        ${select('Deduct from account', 'accountId', state.accounts.map(a => [a.id, a.name]), state.accounts[0]?.id)}
+        ${select('Deduct from account', 'accountId', accountsIn(startCur))}
       </div>
 
       <div style="margin: 16px 0 12px; font-weight: 700; font-size: 13px; color: var(--ink); display: flex; align-items: center; gap: 8px;">
-        ${icon('wallet')} Earnings &amp; Allowances (PKR)
+        ${icon('wallet')} Earnings &amp; Allowances (<span class="slip-cur">${startCur}</span>)
       </div>
       <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
         ${field('Basic Salary', 'basic', 'number', String((defaultEmp.salaryPaisa || 0) / 100), 'required min="0" step="0.01" placeholder="0.00"')}
@@ -2633,7 +2704,7 @@ function showCreateSalarySlip(employeeId = '', prefill = {}){
       </div>
 
       <div style="margin: 16px 0 12px; font-weight: 700; font-size: 13px; color: var(--ink); display: flex; align-items: center; gap: 8px;">
-        ${icon('undo')} Deductions (PKR)
+        ${icon('undo')} Deductions (<span class="slip-cur">${startCur}</span>)
       </div>
       <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
         ${field('Income Tax / Withholding', 'tax', 'number', '0.00', 'min="0" step="0.01" placeholder="0.00"')}
@@ -2658,12 +2729,12 @@ function showCreateSalarySlip(employeeId = '', prefill = {}){
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
           <div>
             <div style="font-size: 11px; font-weight: 800; color: var(--purple); text-transform: uppercase; letter-spacing: 0.05em;">Calculated Net Pay</div>
-            <div id="slip-calc-net" style="font-size: 24px; font-weight: 900; color: var(--purple);">${fullMoney(defaultEmp.salaryPaisa || 0)}</div>
-            <div id="slip-calc-words" style="font-size: 12px; font-style: italic; color: var(--ink-secondary); margin-top: 2px;">${amountInWords(defaultEmp.salaryPaisa || 0)}</div>
+            <div id="slip-calc-net" style="font-size: 24px; font-weight: 900; color: var(--purple);">${fullMoney(defaultEmp.salaryPaisa || 0,startCur)}</div>
+            <div id="slip-calc-words" style="font-size: 12px; font-style: italic; color: var(--ink-secondary); margin-top: 2px;">${amountInWords(defaultEmp.salaryPaisa || 0,startCur)}</div>
           </div>
           <div style="text-align: right; font-size: 12px; color: var(--muted);">
-            <div>Gross Earnings: <strong id="slip-calc-gross" style="color:var(--ink)">${fullMoney(defaultEmp.salaryPaisa || 0)}</strong></div>
-            <div>Total Deductions: <strong id="slip-calc-deductions" style="color:var(--red)">PKR 0.00</strong></div>
+            <div>Gross Earnings: <strong id="slip-calc-gross" style="color:var(--ink)">${fullMoney(defaultEmp.salaryPaisa || 0,startCur)}</strong></div>
+            <div>Total Deductions: <strong id="slip-calc-deductions" style="color:var(--red)">${fullMoney(0,startCur)}</strong></div>
           </div>
         </div>
       </div>
@@ -2704,6 +2775,7 @@ function showCreateSalarySlip(employeeId = '', prefill = {}){
       const slip = {
         slipNumber: data.get('slipNumber').trim(),
         employeeId: emp.id,
+        ...currencyField(emp.currency),
         employeeName: emp.name,
         role: emp.role,
         email: emp.email || '',
@@ -2749,7 +2821,9 @@ function showCreateSalarySlip(employeeId = '', prefill = {}){
   const deductNotice = form.querySelector('#deduct-notice');
   const accountSelectWrapper = form.querySelector('[name="accountId"]')?.closest('.field');
 
+  const slipCurrency = () => currencyOf(state.employees.find(x => x.id === empSelect?.value) || defaultEmp);
   function updateRecalculations(){
+    const cur = slipCurrency();
     const b = Number(form.querySelector('[name="basic"]')?.value || 0);
     const m = Number(form.querySelector('[name="medical"]')?.value || 0);
     const c = Number(form.querySelector('[name="conveyance"]')?.value || 0);
@@ -2774,10 +2848,10 @@ function showCreateSalarySlip(employeeId = '', prefill = {}){
     const dedEl = $('#slip-calc-deductions');
     const wordsEl = $('#slip-calc-words');
 
-    if(netEl) netEl.textContent = fullMoney(netPaisa);
-    if(grossEl) grossEl.textContent = fullMoney(grossPaisa);
-    if(dedEl) dedEl.textContent = fullMoney(dedPaisa);
-    if(wordsEl) wordsEl.textContent = amountInWords(netPaisa);
+    if(netEl) netEl.textContent = fullMoney(netPaisa,cur);
+    if(grossEl) grossEl.textContent = fullMoney(grossPaisa,cur);
+    if(dedEl) dedEl.textContent = fullMoney(dedPaisa,cur);
+    if(wordsEl) wordsEl.textContent = amountInWords(netPaisa,cur);
   }
 
   form.addEventListener('input', updateRecalculations);
@@ -2786,6 +2860,10 @@ function showCreateSalarySlip(employeeId = '', prefill = {}){
     empSelect.addEventListener('change', () => {
       const e = state.employees.find(x => x.id === empSelect.value);
       if(e && basicInput){
+        const code = currencyOf(e);
+        form.querySelectorAll('.slip-cur').forEach(x => x.textContent = code);
+        const list = form.querySelector('[name="accountId"]');
+        list.innerHTML = accountsIn(code).map(([v,l]) => `<option value="${escapeText(v)}">${escapeText(l)}</option>`).join('');
         basicInput.value = String((e.salaryPaisa || 0) / 100);
         updateRecalculations();
       }
@@ -2854,9 +2932,9 @@ function showTransaction(kind='income',employeeId=''){
     <form id="transaction-form">
       <div class="form-grid">
         ${select('Transaction type','kind',Object.entries(kindNames),kind)}
-        ${field('Amount · PKR','amount','number',emp?String(Math.max(0,emp.salaryPaisa-paid)/100):'','required min="0.01" step="0.01" max="1000000000" placeholder="0.00"')}
+        ${field('Amount','amount','number',emp?String(Math.max(0,emp.salaryPaisa-paid)/100):'','required min="0.01" step="0.01" max="1000000000" placeholder="0.00"')}
         ${field('Payment date','date','date',today(),`required max="${today()}"`)}
-        ${select(kind==='transfer'?'From account':'Account','accountId',state.accounts.map(a=>[a.id,a.name]))}
+        ${select(kind==='transfer'?'From account':'Account','accountId',state.accounts.map(a=>[a.id,`${a.name} (${currencyOf(a)})`]),(emp&&state.accounts.find(a=>currencyOf(a)===currencyOf(emp))?.id)||'')}
         <div class="field full-width">
           <label for="f-description">Description</label>
           <input id="f-description" name="description" required maxlength="180" placeholder="What was this payment for?" value="${emp?e(emp.name+' · salary payment'):''}">
@@ -2879,7 +2957,8 @@ function showTransaction(kind='income',employeeId=''){
         category:data.get('category')||CATEGORIES[kind][0],
         party:kind==='salary'?emp?.name||'':data.get('party')?.trim()||'',
         employeeId:kind==='salary'?data.get('employeeId'):'',
-        invoiceId:''
+        invoiceId:'',
+        ...(kind==='transfer'&&data.get('toAmount')?{toAmountPaisa:toPaisa(data.get('toAmount'))}:{})
       };
       await store.addTransaction(t);
       closeModal();
@@ -2897,7 +2976,7 @@ function showTransaction(kind='income',employeeId=''){
   const dynamic=()=>{
     const k=$('#f-kind').value;
     $('#tx-dynamic').innerHTML=`<div class="form-grid">
-      ${k==='transfer'?select('To account','toAccountId',state.accounts.map(a=>[a.id,a.name]),state.accounts[1]?.id):select('Category','category',CATEGORIES[k].map(c=>[c,c]))}
+      ${k==='transfer'?select('To account','toAccountId',state.accounts.map(a=>[a.id,`${a.name} (${currencyOf(a)})`]),state.accounts[1]?.id):select('Category','category',CATEGORIES[k].map(c=>[c,c]))}
       ${k==='salary'?select('Team member','employeeId',state.employees.map(x=>[x.id,x.name]),employeeId):k==='transfer'?field('Reference / note','party','text','Internal','maxlength="120"'):field(k==='funding'||k==='drawing'?'Owner / co-founder':'Client / paid to','party','text','','maxlength="120" placeholder="Optional name"')}
       ${k==='salary'?`
         <div style="grid-column:1/-1;margin-top:6px">
@@ -2907,9 +2986,23 @@ function showTransaction(kind='income',employeeId=''){
           </label>
         </div>
       `:''}
+      <div id="tx-received" style="grid-column:1/-1"></div>
     </div>`;
+    showCurrencies();
+  };
+  // Labels the amount with the account's currency, and asks for the received amount when a transfer exchanges currency.
+  const showCurrencies=()=>{
+    const from=accountCurrency(state,$('#transaction-form [name="accountId"]')?.value);
+    const to=accountCurrency(state,$('#transaction-form [name="toAccountId"]')?.value);
+    const label=$('#transaction-form label[for="f-amount"]');
+    if(label) label.textContent=`Amount · ${from}`;
+    const box=$('#tx-received');
+    if(box) box.innerHTML=$('#f-kind').value==='transfer'&&from!==to?field(`Amount received · ${to}`,'toAmount','number','','required min="0.01" step="0.01" max="1000000000" placeholder="Actual amount after exchange"'):'';
   };
   dynamic();
+  $('#transaction-form')?.addEventListener('change',ev=>{
+    if(['accountId','toAccountId'].includes(ev.target.name)) showCurrencies();
+  });
 
   $('#f-kind').addEventListener('change',()=>{
     if($('#f-kind').value==='salary'&&!state.employees.length){
@@ -2931,14 +3024,15 @@ function showAddAccount(){
       ${field('Account name','name','text','','required maxlength="80" placeholder="e.g. Business bank"')}
       <div class="form-grid">
         ${select('Account type','type',[['Bank','Bank'],['Cash','Cash'],['Wallet','Digital wallet']])}
-        ${field('Opening balance · PKR','opening','number','0','required min="0" step="0.01" max="1000000000"')}
+        ${select('Currency','currency',currencyOptions())}
+        ${field('Opening balance','opening','number','0','required min="0" step="0.01" max="1000000000"')}
       </div>
       ${formEnd('Create account')}
     </form>
   `,{
     submit:async d=>{
       const opening=/^0(\.0{1,2})?$/.test(d.get('opening').trim())?0:toPaisa(d.get('opening'));
-      await store.addAccount({name:d.get('name').trim(),type:d.get('type'),openingPaisa:opening});
+      await store.addAccount({name:d.get('name').trim(),type:d.get('type'),openingPaisa:opening,...currencyField(d.get('currency'))});
       closeModal();
       toast('Account created.');
     }
@@ -2951,7 +3045,7 @@ function showAddEmployee(){
     <form>
       <div class="form-grid">
         ${field('Full name','name','text','','required maxlength="120"')}
-        ${field('Role / position','role','text','','required maxlength="120"')}${field('Monthly salary · PKR','salary','number','','required min="0.01" step="0.01" max="1000000000"')}${field('Joining date','joined','date',today(),'required')}${field('Email · optional','email','email','','maxlength="254"')}
+        ${field('Role / position','role','text','','required maxlength="120"')}${select('Salary currency','currency',currencyOptions())}${field('Monthly salary','salary','number','','required min="0.01" step="0.01" max="1000000000"')}${field('Joining date','joined','date',today(),'required')}${field('Email · optional','email','email','','maxlength="254"')}
       </div>
       <div class="note">This adds a payroll record. It does not create a user account or grant login access.</div>
       ${formEnd('Add team member')}
@@ -2962,6 +3056,7 @@ function showAddEmployee(){
         name:d.get('name').trim(),
         role:d.get('role').trim(),
         salaryPaisa:toPaisa(d.get('salary')),
+        ...currencyField(d.get('currency')),
         joined:d.get('joined'),
         email:d.get('email').trim()
       });
@@ -2974,23 +3069,42 @@ function showAddEmployee(){
 function showPayment(id){
   const i=state.invoices.find(i=>i.id===id);
   if(!i||!canWrite()||!ensureAccounts()) return;
+  const invCur=currencyOf(i), due=i.amountPaisa-i.paidPaisa;
+  const first=state.accounts.find(a=>currencyOf(a)===invCur)||state.accounts[0];
   modal('Record invoice payment',`# ${i.number} · ${i.client}`,`
-    <div class="note" style="margin:0 0 20px">Outstanding balance: <strong>${fullMoney(i.amountPaisa-i.paidPaisa)}</strong></div>
+    <div class="note" style="margin:0 0 20px">Outstanding balance: <strong>${fullMoney(due,invCur)}</strong></div>
     <form>
       <div class="form-grid">
-        ${field('Amount received · PKR','amount','number',String((i.amountPaisa-i.paidPaisa)/100),`required min="0.01" step="0.01" max="${(i.amountPaisa-i.paidPaisa)/100}"`)}
-        ${select('Received in','accountId',state.accounts.map(a=>[a.id,a.name]))}
+        ${select('Received in','accountId',state.accounts.map(a=>[a.id,`${a.name} (${currencyOf(a)})`]),first.id)}
+        ${field('Amount received','amount','number','','required min="0.01" step="0.01" max="1000000000"')}
+        <div id="pay-settles"></div>
         ${field('Payment date','date','date',today(),`required max="${today()}"`)}
       </div>
       ${formEnd('Record payment')}
     </form>
   `,{
     submit:async d=>{
-      await store.payInvoice(id,{amountPaisa:toPaisa(d.get('amount')),accountId:d.get('accountId'),date:d.get('date')});
+      await store.payInvoice(id,{amountPaisa:toPaisa(d.get('amount')),accountId:d.get('accountId'),date:d.get('date'),...(d.get('settled')?{invoicePaisa:toPaisa(d.get('settled'))}:{})});
       closeModal();
       toast('Payment received and invoice balance updated.');
     }
   });
+
+  const accountPicker=$('#modal-root [name="accountId"]');
+  const showCurrencies=()=>{
+    const accCur=accountCurrency(state,accountPicker?.value||first.id), same=accCur===invCur;
+    const amount=$('#f-amount');
+    const label=$('#modal-root label[for="f-amount"]');
+    if(label) label.textContent=`Amount received · ${accCur}`;
+    if(amount){
+      amount.value=same?String(due/100):'';
+      amount.max=same?String(due/100):'1000000000';
+    }
+    const box=$('#pay-settles');
+    if(box) box.innerHTML=same?'':field(`Settles on invoice · ${invCur}`,'settled','number',String(due/100),`required min="0.01" step="0.01" max="${due/100}"`);
+  };
+  accountPicker?.addEventListener('change',showCurrencies);
+  showCurrencies();
 }
 
 function showTransactionDetail(id){
@@ -3001,7 +3115,9 @@ function showTransactionDetail(id){
     <dl class="detail-list">
       ${[
         ['Type',kindNames[t.kind]],
-        ['Amount',fullMoney(t.amountPaisa)],
+        ['Amount',fullMoney(t.amountPaisa,accountCurrency(state,t.accountId))],
+        ...(t.toAmountPaisa?[['Received',fullMoney(receivedPaisa(t),accountCurrency(state,t.toAccountId))]]:[]),
+        ...(t.invoicePaisa?[['Settled on invoice',fullMoney(t.invoicePaisa,currencyOf(state.invoices.find(x=>x.id===t.invoiceId)))]]:[]),
         ['Date',t.date],
         ['Account',accountName(t.accountId)],
         ...(t.toAccountId?[['To account',accountName(t.toAccountId)]]:[]),
@@ -3043,7 +3159,8 @@ function showAddCustomService(){
       </div>
       <div class="form-grid">
         ${field('Package Tier Name','packageName','text','Starter','required')}
-        ${field('Package Price · PKR','packagePrice','number','','required min="0.01" step="0.01" placeholder="25000.00"')}
+        ${field('Package Price','packagePrice','number','','required min="0.01" step="0.01" placeholder="25000.00"')}
+        ${select('Currency','currency',currencyOptions())}
         ${select('Billing Model','billing',[['One-time','One-time'],['Monthly','Monthly Retainer']])}
         ${field('Key Feature / Bullet','feature','text','','placeholder="e.g. 24/7 monitoring"')}
       </div>
@@ -3061,6 +3178,7 @@ function showAddCustomService(){
           name: d.get('packageName').trim(),
           description: d.get('description').trim(),
           pricePaisa: toPaisa(d.get('packagePrice')),
+          ...currencyField(d.get('currency')),
           billing: d.get('billing')
         }]
       });
@@ -3159,7 +3277,7 @@ function exportLedger(){
     ['Data mode',store.mode],
     ['Period',period],
     [],
-    ['Date','Type','Description','Party','Category','From account','To account','Amount PKR','Status','Reference'],
+    ['Date','Type','Description','Party','Category','From account','To account','Currency','Amount','Received amount','Status','Reference'],
     ...rows.map(t=>[
       t.date,
       kindNames[t.kind],
@@ -3168,7 +3286,9 @@ function exportLedger(){
       t.category,
       accountName(t.accountId),
       t.toAccountId?accountName(t.toAccountId):'',
+      accountCurrency(state,t.accountId),
       (t.amountPaisa/100).toFixed(2),
+      t.toAmountPaisa?(t.toAmountPaisa/100).toFixed(2):'',
       state.reversals.some(r=>r.transactionId===t.id)?'Reversed':'Recorded',
       t.id
     ])
@@ -3177,14 +3297,15 @@ function exportLedger(){
 }
 
 function exportReport(){
-  const s=summary(state,period);
+  const cur=activeCurrency();
+  const s=summary(state,period,today(),cur);
   download(`MetriSolution_Report_${today()}.csv`,'\ufeff'+csv([
     ['Company',state.company.name],
     ['Data mode',store.mode],
     ['Period',period],
     ['Generated',today()],
     [],
-    ['Metric','Amount PKR'],
+    ['Metric',`Amount ${cur}`],
     ...Object.entries({
       'Operating income':s.income,
       'Operating expenses':s.expenses,
@@ -3195,8 +3316,8 @@ function exportReport(){
       'Receivables (all time)':s.receivables
     }).map(([k,v])=>[k,(v/100).toFixed(2)]),
     [],
-    ['Expense category','Amount PKR'],
-    ...expenseGroups(state,period).map(([k,v])=>[k,(v/100).toFixed(2)])
+    ['Expense category',`Amount ${cur}`],
+    ...expenseGroups(state,period,cur).map(([k,v])=>[k,(v/100).toFixed(2)])
   ]));
   toast('Report CSV downloaded.');
 }
@@ -3216,6 +3337,10 @@ document.addEventListener('click',async ev=>{
   const action=button.dataset.action, id=button.dataset.id;
   try{
     switch(action){
+      case 'view-currency':
+        viewCurrency=button.dataset.currency;
+        render();
+        break;
       case 'menu':
         menuOpen=!menuOpen;
         render();
@@ -3248,7 +3373,7 @@ document.addEventListener('click',async ev=>{
         showInvoiceCreator();
         break;
       case 'invoice-with-package':
-        showInvoiceCreator(button.dataset.desc, button.dataset.rate);
+        showInvoiceCreator(button.dataset.desc, button.dataset.rate, '', null, button.dataset.currency);
         break;
       case 'add-service':
         showAddCustomService();
@@ -3264,6 +3389,7 @@ document.addEventListener('click',async ev=>{
         showAddClient(id);
         break;
       case 'delete-client':
+        if(globalThis.window?.confirm && !window.confirm('Delete this client profile?')) break;
         await store.deleteClient(id);
         toast('Client removed.');
         render();
@@ -3298,12 +3424,12 @@ document.addEventListener('click',async ev=>{
         const inv = (state.invoices || []).find(i => i.id === id);
         if (!inv) return;
         const linkedPayments = (state.transactions || []).filter(t => t.invoiceId === id && !(state.reversals || []).some(r => r.transactionId === t.id));
-        const paidTotal = linkedPayments.reduce((a, t) => a + t.amountPaisa, 0);
+        const paidTotal = linkedPayments.reduce((a, t) => a + settledPaisa(t), 0);
         modal('Delete Invoice', `Delete Invoice #${inv.number}?`, `
-          <p>Are you sure you want to permanently delete <strong>Invoice #${e(inv.number)}</strong> for <strong>${e(inv.client)}</strong> (Total: PKR ${money(inv.amountPaisa)})?</p>
+          <p>Are you sure you want to permanently delete <strong>Invoice #${e(inv.number)}</strong> for <strong>${e(inv.client)}</strong> (Total: ${fullMoney(inv.amountPaisa,currencyOf(inv))})?</p>
           ${linkedPayments.length > 0 ? `
             <div style="background:var(--orange-subtle);border:1px solid var(--orange-border);color:var(--orange-text);padding:10px 14px;border-radius:6px;margin:12px 0;font-size:12px">
-              ⚠️ <strong>Warning:</strong> This invoice has <strong>${linkedPayments.length}</strong> linked payment transaction(s) totaling <strong>PKR ${money(paidTotal)}</strong>. Deleting this invoice will automatically reverse these payment transactions in the cashbook to maintain balance consistency.
+              ⚠️ <strong>Warning:</strong> This invoice has <strong>${linkedPayments.length}</strong> linked payment transaction(s) totaling <strong>${fullMoney(paidTotal,currencyOf(inv))}</strong>. Deleting this invoice will automatically reverse these payment transactions in the cashbook to maintain balance consistency.
             </div>
           ` : `
             <p class="muted small" style="margin-top:8px">No cashbook transactions will be affected as there are no payments recorded for this invoice.</p>
@@ -3378,10 +3504,14 @@ document.addEventListener('click',async ev=>{
           </div>
         `);
         $('#confirm-delete-slip')?.addEventListener('click', async () => {
-          await store.deleteSalarySlip(id);
-          closeModal();
-          toast('Salary slip deleted.');
-          render();
+          try {
+            await store.deleteSalarySlip(id);
+            closeModal();
+            toast('Salary slip deleted.');
+            render();
+          } catch (err) {
+            toast(friendlyError(err), true);
+          }
         });
         break;
       }
@@ -3583,7 +3713,7 @@ window.addEventListener('offline',()=>{
 bindStore(store);
 
 async function checkMonthlyInvoicing(){
-  if(isAuthenticated()){
+  if(isAuthenticated()&&!store.pending){
     try{
       const generated=await store.runMonthlyInvoicing();
       if(generated&&generated.length){
@@ -3599,24 +3729,34 @@ const savedConnection=getSavedConfig();
 const effectiveConfig=savedConnection?.config||(firebaseConfig?.apiKey?firebaseConfig:null);
 const effectiveWorkspaceId=savedConnection?.workspaceId||'metrisolution';
 
-if(effectiveConfig&&effectiveWorkspaceId&&!globalThis.process?.versions?.node){
-  import('./firebase-service.js')
-    .then(({resumeFirebase})=>resumeFirebase(effectiveConfig,effectiveWorkspaceId))
-    .then(next=>{
-      if(next){
+function endStaleSession(){
+  safeStorage('metri.session','');
+  location.hash='#login';
+  render();
+}
+
+if(!globalThis.process?.versions?.node){
+  if(effectiveConfig&&effectiveWorkspaceId){
+    import('./firebase-service.js')
+      .then(({resumeFirebase})=>resumeFirebase(effectiveConfig,effectiveWorkspaceId))
+      .then(next=>{
+        if(!next){
+          // Firebase sign-in ends when the browser closes, so ask to sign in again.
+          if(store.pending) endStaleSession();
+          return;
+        }
         store.destroy?.();
-        bindStore(next);
         safeStorage('metri.session','authenticated');
         safeStorage('metri.firebase',JSON.stringify({config:effectiveConfig,workspaceId:effectiveWorkspaceId}));
-        render();
+        bindStore(next);
         toast('Company workspace connected.');
-      }
-    })
-    .catch(err=>{
-      console.warn('Firebase session restore error:', err);
-      if(!isAuthenticated()){
-        location.hash='#login';
-        render();
-      }
-    });
+      })
+      .catch(err=>{
+        console.warn('Firebase session restore error:', err);
+        if(store.pending){
+          endStaleSession();
+          toast(friendlyError(err),true);
+        }
+      });
+  }else if(store.pending&&isAuthenticated()) endStaleSession();
 }

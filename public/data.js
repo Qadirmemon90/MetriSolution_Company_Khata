@@ -1,4 +1,4 @@
-import {uid,today,addDays,validateTransaction,validateInvoice,validateClient,DEFAULT_BANK_INFO,formatMonthYear,validateSalarySlip} from './domain.js';
+import {uid,today,addDays,validateTransaction,validateInvoice,validateClient,DEFAULT_BANK_INFO,formatMonthYear,validateSalarySlip,currencyOf,currencyField,accountCurrency,settledPaisa,nextInvoiceNumber} from './domain.js';
 const KEY='metrisolution.khata.demo.v2';
 
 export const DEFAULT_CLIENTS = [
@@ -427,6 +427,16 @@ export function demoState() {
   return s;
 }
 
+// An invoice can be paid into an account of another currency. The account records the money
+// actually received; invoicePaisa records how much of the invoice that settles.
+export function prepareReceipt(state, invoice, t) {
+  if (accountCurrency(state, t.accountId) === currencyOf(invoice)) delete t.invoicePaisa;
+  else if (!Number.isSafeInteger(t.invoicePaisa) || t.invoicePaisa <= 0) {
+    throw new Error(`Enter how much of the ${currencyOf(invoice)} invoice this payment settles.`);
+  }
+  return t;
+}
+
 export function loadDemo() {
   try {
     const raw = localStorage.getItem(KEY);
@@ -506,7 +516,9 @@ export class DemoStore {
     const invoiceNum = i.number?.trim() || ('MS-' + uid().slice(0, 8).toUpperCase());
     const invId = uid();
     const paid = i.paidPaisa || 0;
-    return this.mutate('Invoice created', `${invoiceNum} · ${i.client}`, s => {
+    const depositAccount = this.state.accounts.find(a => currencyOf(a) === currencyOf(i));
+    if (paid > 0 && this.state.accounts.length && !depositAccount) throw new Error(`Add a ${currencyOf(i)} account first, or save with 0 paid and use Record payment.`);
+    await this.mutate('Invoice created', `${invoiceNum} · ${i.client}`, s => {
       s.invoices.push({
         ...i,
         id: invId,
@@ -515,7 +527,7 @@ export class DemoStore {
         revision: paid > 0 ? 1 : 0
       });
       if (paid > 0) {
-        const accId = s.accounts[0]?.id || 'bank';
+        const accId = depositAccount?.id || 'bank';
         s.transactions.push({
           id: uid(),
           kind: 'income',
@@ -533,6 +545,7 @@ export class DemoStore {
         });
       }
     });
+    return invId;
   }
 
   async payInvoice(id, payment) {
@@ -548,10 +561,11 @@ export class DemoStore {
       employeeId: '',
       toAccountId: ''
     };
+    prepareReceipt(this.state, inv, t);
     validateTransaction(t, this.state);
-    if (t.amountPaisa > inv.amountPaisa - inv.paidPaisa) throw new Error('Payment exceeds the outstanding amount.');
+    if (settledPaisa(t) > inv.amountPaisa - inv.paidPaisa) throw new Error('Payment exceeds the outstanding amount.');
     return this.mutate('Invoice payment', inv.number, s => {
-      s.invoices.find(i => i.id === id).paidPaisa += t.amountPaisa;
+      s.invoices.find(i => i.id === id).paidPaisa += settledPaisa(t);
       s.transactions.push({
         ...t,
         id: uid(),
@@ -607,7 +621,7 @@ export class DemoStore {
       s.reversals.push({ transactionId: id, reason, createdBy: this.user.uid, createdAt: new Date().toISOString() });
       if (t.invoiceId) {
         const inv = s.invoices.find(i => i.id === t.invoiceId);
-        if (inv) inv.paidPaisa -= t.amountPaisa;
+        if (inv) inv.paidPaisa -= settledPaisa(t);
       }
     });
   }
@@ -662,7 +676,7 @@ export class DemoStore {
         );
         if (!alreadyInvoiced) {
           const invId = uid();
-          const invNum = '0' + (s.invoices.length + 231);
+          const invNum = nextInvoiceNumber(s.invoices);
           const rate = client.monthlyRatePaisa || 2500000;
           const discount = client.monthlyDiscountPaisa || 0;
           const total = Math.max(0, rate - discount);
@@ -683,6 +697,7 @@ export class DemoStore {
             issued: monthDate,
             due: dueDate,
             paymentTerms: client.paymentTerms || 'Net 15',
+            ...currencyField(client.currency),
             isMonthlyRecurring: true,
             revision: 0,
             items: [

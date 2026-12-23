@@ -12,6 +12,30 @@ export const addDays = (dateStr, days = 15) => {
 };
 export const uid = () => crypto.randomUUID();
 
+export const BASE_CURRENCY = 'PKR';
+export const CURRENCIES = ['PKR', 'USD', 'GBP', 'EUR', 'AED', 'SAR'];
+const CURRENCY_WORDS = { PKR: 'Pakistani Rupees', USD: 'US Dollars', GBP: 'British Pounds', EUR: 'Euros', AED: 'UAE Dirhams', SAR: 'Saudi Riyals' };
+// Records created before multi-currency have no currency field and are PKR.
+export const currencyOf = record => record?.currency || BASE_CURRENCY;
+// PKR is left implicit so that PKR records keep the original stored shape.
+export const currencyField = code => code && code !== BASE_CURRENCY ? { currency: code } : {};
+export const accountCurrency = (state, id) => currencyOf(state.accounts.find(a => a.id === id));
+export function currenciesInUse(state) {
+  const used = new Set([BASE_CURRENCY]);
+  for (const list of [state.accounts, state.invoices, state.clients, state.employees, state.salarySlips]) {
+    for (const record of list || []) used.add(currencyOf(record));
+  }
+  return CURRENCIES.filter(c => used.has(c));
+}
+// Amount an invoice receipt settles, in the invoice's own currency.
+export const settledPaisa = t => t.invoicePaisa ?? t.amountPaisa;
+// Amount a transfer adds to the destination account, in that account's currency.
+export const receivedPaisa = t => t.toAmountPaisa ?? t.amountPaisa;
+export function nextInvoiceNumber(invoices) {
+  const highest = (invoices || []).reduce((max, i) => /^\d{1,9}$/.test(i.number) ? Math.max(max, Number(i.number)) : max, 230);
+  return '0' + (highest + 1);
+}
+
 export const DEFAULT_BANK_INFO = {
   bankName: 'United Bank Limited',
   accountTitle: 'AbdulQadir',
@@ -38,18 +62,18 @@ export function toPaisa(value) {
   if (!/^\d+(\.\d{1,2})?$/.test(s)) throw new Error('Enter a positive amount with at most two decimal places.');
   const [whole, fraction=''] = s.split('.');
   const n=Number(whole)*100+Number(fraction.padEnd(2,'0'));
-  if (!Number.isSafeInteger(n) || n<=0 || n>100000000000) throw new Error('Amount must be between PKR 0.01 and 1 billion.');
+  if (!Number.isSafeInteger(n) || n<=0 || n>100000000000) throw new Error('Amount must be between 0.01 and 1 billion.');
   return n;
 }
 export const money = (paisa, compact=false) => new Intl.NumberFormat('en-PK',{maximumFractionDigits:compact?1:2,minimumFractionDigits:0,...(compact?{notation:'compact'}:{})}).format((paisa||0)/100);
-export const fullMoney = paisa => `PKR ${money(paisa)}`;
+export const fullMoney = (paisa, currency=BASE_CURRENCY) => `${currency} ${money(paisa)}`;
 export const activeTransactions = state => state.transactions.filter(t=>!state.reversals.some(r=>r.transactionId===t.id));
 export function balances(state) {
   const map=Object.fromEntries(state.accounts.map(a=>[a.id,a.openingPaisa]));
   for(const t of activeTransactions(state)) {
     const sign=['expense','drawing','salary','transfer'].includes(t.kind)?-1:1;
     map[t.accountId]=(map[t.accountId]||0)+sign*t.amountPaisa;
-    if(t.kind==='transfer') map[t.toAccountId]=(map[t.toAccountId]||0)+t.amountPaisa;
+    if(t.kind==='transfer') map[t.toAccountId]=(map[t.toAccountId]||0)+receivedPaisa(t);
   }
   return map;
 }
@@ -61,11 +85,12 @@ export function inPeriod(t,period,reference=today()) {
   const end=new Date(reference+'T12:00:00Z'), start=new Date(end); start.setUTCDate(start.getUTCDate()-29);
   return t.date>=start.toISOString().slice(0,10);
 }
-export function summary(state,period='month',reference=today()) {
-  const tx=activeTransactions(state).filter(t=>inPeriod(t,period,reference));
+export function summary(state,period='month',reference=today(),currency=BASE_CURRENCY) {
+  const tx=activeTransactions(state).filter(t=>accountCurrency(state,t.accountId)===currency&&inPeriod(t,period,reference));
+  const byAccount=balances(state);
   const sum=kinds=>tx.filter(t=>kinds.includes(t.kind)).reduce((a,t)=>a+t.amountPaisa,0);
   const income=sum(['income']),expenses=sum(['expense','salary']);
-  return {income,expenses,surplus:income-expenses,funding:sum(['funding']),drawings:sum(['drawing']),balance:Object.values(balances(state)).reduce((a,b)=>a+b,0),receivables:state.invoices.reduce((a,i)=>a+i.amountPaisa-i.paidPaisa,0),transactions:tx.length};
+  return {income,expenses,surplus:income-expenses,funding:sum(['funding']),drawings:sum(['drawing']),balance:state.accounts.filter(a=>currencyOf(a)===currency).reduce((sum,a)=>sum+(byAccount[a.id]||0),0),receivables:state.invoices.filter(i=>currencyOf(i)===currency).reduce((a,i)=>a+i.amountPaisa-i.paidPaisa,0),transactions:tx.length};
 }
 export function validateDate(date) {
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date+'T12:00:00Z')) || new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date) throw new Error('Choose a valid date.');
@@ -81,6 +106,13 @@ export function validateTransaction(t,state) {
   if(!t.category?.trim()||t.category.length>80) throw new Error('Choose a category.');
   if((t.party||'').length>120) throw new Error('Name must be 120 characters or fewer.');
   if(t.kind==='salary'&&!state.employees.some(e=>e.id===t.employeeId)) throw new Error('Choose a team member for this salary.');
+  if(t.kind==='salary') {
+    const wanted=currencyOf(state.employees.find(e=>e.id===t.employeeId));
+    if(accountCurrency(state,t.accountId)!==wanted) throw new Error(`This salary is in ${wanted}. Choose a ${wanted} account.`);
+  }
+  if(t.kind==='transfer'&&accountCurrency(state,t.accountId)!==accountCurrency(state,t.toAccountId)) {
+    if(!Number.isSafeInteger(t.toAmountPaisa)||t.toAmountPaisa<=0||t.toAmountPaisa>100000000000) throw new Error(`Enter the amount received in ${accountCurrency(state,t.toAccountId)}.`);
+  }
   if(t.invoiceId && (!state.invoices.some(i=>i.id===t.invoiceId)||t.kind!=='income')) throw new Error('Invalid invoice receipt.');
   return t;
 }
@@ -114,8 +146,8 @@ export function validateClient(c) {
   return c;
 }
 export function invoiceStatus(i,reference=today()) { return i.paidPaisa===i.amountPaisa?'Paid':i.due<reference?'Overdue':i.paidPaisa>0?'Partial':'Unpaid'; }
-export function cashflow(state,period='month',reference=today()) {
-  const tx=activeTransactions(state).filter(t=>inPeriod(t,period,reference));
+export function cashflow(state,period='month',reference=today(),currency=BASE_CURRENCY) {
+  const tx=activeTransactions(state).filter(t=>accountCurrency(state,t.accountId)===currency&&inPeriod(t,period,reference));
   const monthly=period==='year'||period==='all';
   const keys=monthly ? [...new Set([reference.slice(0,7),...tx.map(t=>t.date.slice(0,7))])].sort().slice(-12) : [];
   if(!monthly){const end=new Date(reference+'T12:00:00Z');let count=period==='month'?Number(reference.slice(8)):30;for(let n=count-1;n>=0;n--){const d=new Date(end);d.setUTCDate(d.getUTCDate()-n);keys.push(d.toISOString().slice(0,10));}}
@@ -124,8 +156,8 @@ export function cashflow(state,period='month',reference=today()) {
 export function csv(rows) {
   return rows.map(row=>row.map(value=>{let s=String(value??'');if(/^[\s]*[=+\-@]/.test(s)&&! /^-?\d+(\.\d+)?$/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';}).join(',')).join('\r\n');
 }
-export function expenseGroups(state,period) {
-  const out={};for(const t of activeTransactions(state).filter(t=>['expense','salary'].includes(t.kind)&&inPeriod(t,period)))out[t.category]=(out[t.category]||0)+t.amountPaisa;
+export function expenseGroups(state,period,currency=BASE_CURRENCY) {
+  const out={};for(const t of activeTransactions(state).filter(t=>['expense','salary'].includes(t.kind)&&accountCurrency(state,t.accountId)===currency&&inPeriod(t,period)))out[t.category]=(out[t.category]||0)+t.amountPaisa;
   return Object.entries(out).sort((a,b)=>b[1]-a[1]);
 }
 
@@ -141,9 +173,10 @@ export function formatMonthYear(monthStr) {
   return new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(d);
 }
 
-export function amountInWords(paisa) {
+export function amountInWords(paisa, currency = BASE_CURRENCY) {
   const amount = Math.floor((paisa || 0) / 100);
-  if (amount === 0) return 'Zero Rupees Only';
+  const unit = CURRENCY_WORDS[currency] || currency;
+  if (amount === 0) return currency === BASE_CURRENCY ? 'Zero Rupees Only' : `Zero ${unit} Only`;
   if (amount < 0) return 'Negative Amount';
 
   const units = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
@@ -189,7 +222,7 @@ export function amountInWords(paisa) {
     parts.push(convertSection(remaining));
   }
 
-  return parts.join(' ').trim() + ' Pakistani Rupees Only';
+  return parts.join(' ').trim() + ` ${unit} Only`;
 }
 
 export function validateSalarySlip(slip, state) {
@@ -209,6 +242,9 @@ export function validateSalarySlip(slip, state) {
   if (slip.deductFromAccount) {
     if (!slip.accountId || !state.accounts.some(a => a.id === slip.accountId)) {
       throw new Error('Choose an account to deduct this salary from.');
+    }
+    if (accountCurrency(state, slip.accountId) !== currencyOf(slip)) {
+      throw new Error(`This salary slip is in ${currencyOf(slip)}. Choose a ${currencyOf(slip)} account.`);
     }
     if (!slip.netSalaryPaisa || slip.netSalaryPaisa <= 0) {
       throw new Error('Net payable salary must be greater than 0 to deduct from account.');
