@@ -1,7 +1,8 @@
 import {DemoStore, emptyState, DEFAULT_SERVICES, DEFAULT_CLIENTS, monthlyInvoicesDue} from './data.js';
-import {fullMoney,money,toPaisa,toPaisaOrZero,today,addDays,termDays,formatWhatsAppNumber,formatMonthYear,amountInWords,balances,summary,activeTransactions,inPeriod,cashflow,expenseGroups,csv,invoiceStatus,invoiceBank,CATEGORIES,DEFAULT_BANK_INFO,CURRENCIES,currencyOf,currencyField,accountCurrency,currenciesInUse,totalsByCurrency,settledPaisa,receivedPaisa,nextInvoiceNumber,nextSlipNumber} from './domain.js';
+import {fullMoney,money,toPaisa,toPaisaOrZero,today,addDays,termDays,formatWhatsAppNumber,formatMonthYear,amountInWords,balances,summary,activeTransactions,inPeriod,cashflow,expenseGroups,csv,invoiceStatus,invoiceBank,companyBanks,bankForInvoice,validateBankAccount,validIban,BANK_FIELDS,MAX_BANK_ACCOUNTS,CATEGORIES,DEFAULT_BANK_INFO,CURRENCIES,currencyOf,currencyField,accountCurrency,currenciesInUse,totalsByCurrency,settledPaisa,receivedPaisa,nextInvoiceNumber,nextSlipNumber} from './domain.js';
 import {invoiceMarkup,slipMarkup,documentPage,fileName,fullDate,escapeHtml as e,DOCUMENT_CSS} from './documents.js';
 import {snapshot,animate,leave,revealTheme} from './motion.js';
+import {smoothPath} from './chart.js';
 import {firebaseConfig} from './firebase-config.js';
 
 const $=s=>document.querySelector(s), app=$('#app');
@@ -45,6 +46,9 @@ const paths={
   login:'<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
   eye:'<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
   eyeoff:'<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61M2 2l20 20"/>',
+  mail:'<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7.5 8 5.5 8-5.5"/>',
+  lock:'<rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/>',
+  shield:'<path d="M12 3 4.5 6v5.5c0 4.6 3.1 8 7.5 9.5 4.4-1.5 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="m9 12 2.2 2.2L15.2 10"/>',
   user:'<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   repeat:'<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
   trash:'<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
@@ -86,7 +90,7 @@ function createWorkspaceStore(){
 }
 
 let store=createWorkspaceStore(), state=store.state, unsubscribe, period='month', query='', kindFilter='all', accountFilter='all', showReversed=false, menuOpen=false, toastTimer, lastFocus, lastPage;
-let viewCurrency='PKR', authTab='login', serviceFilter='all', clientFilter='all';
+let viewCurrency='PKR', authTab='login', resetSent='', serviceFilter='all', clientFilter='all';
 
 function safeStorage(key,value){
   try{
@@ -216,10 +220,13 @@ function render(){
   const view=[period,viewCurrency,kindFilter,accountFilter,showReversed,serviceFilter,clientFilter].join();
   const waiting=page!=='login'&&store.pending;
   document.title=`${page==='login'?'Sign in':PAGES[page][1]} · MetriSolution Khata`;
-  if(waiting) app.innerHTML=`<div class="boot"><img src="./assets/metrisolution-mark-clear.png" alt=""><p>Connecting to your workspace…</p></div>`;
+  const boot=app.querySelector?.('.boot');
+  // index.html already shows the loading screen; replacing it would restart its animation.
+  if(waiting){ if(!boot) app.innerHTML=`<div class="boot"><div class="boot-mark"><img src="./assets/metrisolution-mark-clear.png" alt=""><img src="./assets/metrisolution-mark-clear.png" alt=""></div><div class="boot-bar"></div><p role="status">Opening your workspace…</p></div>`; }
   else if(page==='login') renderLoginPage(entering);
   else renderShell(page);
   lastPage=waiting?null:page;
+  if(boot&&!waiting) leave(boot);
   if(kept) restoreInputs(kept);
   // On a phone the filter row scrolls sideways; keep the selected tab visible.
   for(const s of app.querySelectorAll?.('.segment')||[]) s.scrollLeft=(s.querySelector('.active')?.offsetLeft||0)-24;
@@ -240,37 +247,36 @@ function renderLoginPage(entering){
     </section></main>`;
     return;
   }
+  const reset=authTab==='reset', workspace=saved?.workspaceId||'metrisolution';
+  const input=(label,name,type,ico,extra,value='',after='')=>`<div class="field"><label for="f-${name}">${label}</label><div class="input-icon">${icon(ico)}<input id="f-${name}" name="${name}" type="${type}" value="${e(value)}" ${extra}>${after}</div></div>`;
+  const workspaceField=input('Workspace ID','workspaceId','text','wallet','required pattern="[a-zA-Z0-9_\\-]{3,100}" maxlength="100" autocapitalize="none" autocomplete="off" spellcheck="false"',create?'':workspace);
+  const titles=reset?['Reset your password','We will email you a link to choose a new one.']:create?['Create your workspace','Set up a new company and its owner account.']:['Sign in to your company','Welcome back. Enter your account details.'];
   app.innerHTML=`<main class="login ${entering?'enter':''}">
-    <section class="login-panel">
-      <div class="login-brand"><img src="./assets/metrisolution-mark-clear.png" alt=""><div><strong>MetriSolution</strong><span>Company Khata</span></div></div>
-      <h1>${create?'Create your workspace':'Sign in to your company'}</h1>
-      <p class="muted">${create?'Set up a new company and its owner account.':'Use your workspace ID and account details.'}</p>
-      <form id="standalone-login-form">
-        ${field('Workspace ID','workspaceId','text',saved?.workspaceId||'metrisolution','required pattern="[a-zA-Z0-9_\\-]{3,100}" maxlength="100" autocomplete="organization" autocapitalize="none" spellcheck="false"')}
-        ${create?field('Company name','companyName','text','','required maxlength="100" autocomplete="organization" placeholder="Your company name"'):''}
-        ${field('Email','email','email','','required autocomplete="username" placeholder="you@company.com"')}
-        <div class="field">
-          <label for="f-password">Password</label>
-          <div class="password-wrap">
-            <input id="f-password" name="password" type="password" required autocomplete="${create?'new-password':'current-password'}" minlength="${create?12:6}">
-            <button type="button" class="icon-button" data-action="toggle-password" aria-label="Show password">${icon('eye')}</button>
-          </div>
-          ${create?'<span class="help">At least 12 characters.</span>':''}
-        </div>
-        <details id="login-advanced" class="advanced">
-          <summary>Advanced: Firebase configuration</summary>
-          <div class="field">
-            <label for="f-config">Web configuration (JSON)</label>
-            <textarea id="f-config" name="config" rows="6" spellcheck="false" class="code">${e(JSON.stringify(saved?.config||firebaseConfig,null,2))}</textarea>
-            <span class="help">Change this only to use a different Firebase project.</span>
-          </div>
-        </details>
-        <div class="form-error" role="alert"></div>
-        <button class="btn primary full large" type="submit">${create?'Create workspace':'Sign in'}</button>
-      </form>
-      <p class="login-switch">${create?'Already have a workspace?':'New company?'} <button type="button" class="link" data-action="${create?'auth-tab-login':'auth-tab-create'}">${create?'Sign in':'Create a workspace'}</button></p>
-    </section>
-    <aside class="login-aside" aria-hidden="true"><img src="./assets/metrisolution-mark-clear.png" alt=""><p>Your business,<br>in balance.</p></aside>
+    <div class="login-card">
+      <section class="login-panel">
+        <div class="login-brand"><img src="./assets/metrisolution-mark-clear.png" alt=""><div><strong>MetriSolution</strong><span>Company Khata</span></div></div>
+        <h1>${titles[0]}</h1>
+        <p class="muted">${titles[1]}</p>
+        ${reset&&resetSent?`<div class="login-sent" role="status">${icon('mail')}<p>If <b>${e(resetSent)}</b> has an account, a reset link is on its way. Check the spam folder too.</p></div>`:`<form id="${reset?'reset-form':'standalone-login-form'}">
+          ${create?workspaceField+input('Company name','companyName','text','user','required maxlength="100" autocomplete="organization" placeholder="Your company name"'):''}
+          ${input('Email','email','email','mail','required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="you@company.com"')}
+          ${reset?'':input('Password','password','password','lock',`required autocomplete="${create?'new-password':'current-password'}" minlength="${create?12:6}" aria-describedby="caps-hint"`,'',`<button type="button" class="icon-button" data-action="toggle-password" aria-label="Show password">${icon('eye')}</button>`)}
+          ${reset?'':'<p class="caps-hint" id="caps-hint" role="status" hidden>Caps Lock is on.</p>'}
+          ${create?'<p class="help">Use at least 12 characters.</p>':''}
+          ${create||reset?'':`<div class="login-row"><details id="login-workspace"><summary>Workspace: <b>${e(workspace)}</b></summary>${workspaceField}</details><button type="button" class="link" data-action="auth-tab-reset">Forgot password?</button></div>`}
+          <div class="form-error" role="alert"></div>
+          <button class="btn primary full large" type="submit">${reset?'Send reset link':create?'Create workspace':'Sign in'}</button>
+        </form>`}
+        <p class="login-switch">${reset?'':create?'Already have a workspace? ':'New company? '}<button type="button" class="link" data-action="${create||reset?'auth-tab-login':'auth-tab-create'}">${reset?'Back to sign in':create?'Sign in':'Create a workspace'}</button></p>
+        <p class="login-secure">${icon('lock')}Encrypted connection. You are signed out when you close this tab.</p>
+      </section>
+      <aside class="login-aside" aria-hidden="true">
+        <i class="glow one"></i><i class="glow two"></i><i class="glow three"></i>
+        <img src="./assets/metrisolution-mark-clear.png" alt="">
+        <p>Your business,<br>in balance.</p>
+        <ul><li>${icon('wallet')}Accounts in six currencies</li><li>${icon('invoice')}Invoices and payroll</li><li>${icon('shield')}Access set by role</li></ul>
+      </aside>
+    </div>
   </main>`;
 }
 
@@ -350,11 +356,14 @@ function overview(){
 function cashflowCard(){
   const cur=activeCurrency(), s=summary(state,period,today(),cur), rows=cashflow(state,period,today(),cur);
   let a=0,b=0;
-  const points=rows.map(r=>({label:r.label,income:(a+=r.income),expense:(b+=r.expense)}));
+  const points=rows.map(r=>({key:r.key,label:r.label,income:(a+=r.income),expense:(b+=r.expense)}));
   const top0=Math.max(a,b,10000)*1.02, unit=10**Math.floor(Math.log10(top0)), max=4*unit*[.25,.5,.75,1,1.5,2,2.5].find(n=>4*n*unit>=top0);
-  const W=640, H=220, left=48, right=12, top=12, bottom=26, pw=W-left-right, ph=H-top-bottom;
+  // A phone gets a narrower drawing, so its text is not scaled down until it cannot be read.
+  const W=globalThis.innerWidth<700?340:640, H=220, left=48, right=12, top=12, bottom=26, pw=W-left-right, ph=H-top-bottom;
   const x=i=>left+(points.length<2?pw:i*pw/(points.length-1)), y=v=>top+ph-v/max*ph;
-  const line=key=>points.map((p,i)=>`${i?'L':'M'}${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join('')+(points.length<2?`h0.1`:'');
+  const line=key=>smoothPath(points.map((p,i)=>[x(i),y(p[key])])), end=points.at(-1), ends=`L${x(points.length-1)},${top+ph}L${x(0)},${top+ph}Z`;
+  const title=key=>new Intl.DateTimeFormat('en-GB',key.length>7?{day:'numeric',month:'long',year:'numeric'}:{month:'long',year:'numeric'}).format(new Date(`${key.length>7?key:key+'-15'}T12:00:00Z`));
+  const details={width:W,points:points.map((p,i)=>({title:title(p.key),x:+x(i).toFixed(1),y:[+y(p.income).toFixed(1),+y(p.expense).toFixed(1)],values:[p.income,p.expense,p.income-p.expense].map(v=>fullMoney(v,cur))}))};
   const step=Math.max(1,Math.ceil(points.length/7));
   return `<section class="card">
     ${cardHead('Cash flow','Running total of income and expenses','<div class="legend"><span><i class="dot income"></i>Income</span><span><i class="dot expense"></i>Expenses</span></div>')}
@@ -362,13 +371,19 @@ function cashflowCard(){
       ${stat('Income',fullMoney(s.income,cur))}${stat('Expenses',fullMoney(s.expenses,cur))}
       ${stat('Surplus',`<span class="${s.surplus<0?'negative':'positive'}">${fullMoney(s.surplus,cur)}</span>`)}
     </div>
+    <div class="chart-box" tabindex="0" role="group" aria-label="Cash flow chart. Use the left and right arrow keys to read each date." data-chart="${e(JSON.stringify(details))}">
     <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Income ${fullMoney(a,cur)}, expenses ${fullMoney(b,cur)}, ${PERIODS[period]}">
+      <defs>${['income','expense'].map(k=>`<linearGradient id="fill-${k}" x1="0" y1="0" x2="0" y2="1"><stop class="fill-${k}" offset="0"/><stop class="fill-${k} end" offset="1"/></linearGradient>`).join('')}</defs>
       ${[0,.25,.5,.75,1].map(f=>`<line class="chart-grid" x1="${left}" x2="${W-right}" y1="${y(max*f)}" y2="${y(max*f)}"/><text class="chart-text" x="${left-8}" y="${y(max*f)+3.5}" text-anchor="end">${money(Math.round(max*f),true)}</text>`).join('')}
-      <path class="chart-area" d="${line('income')}L${x(points.length-1)},${top+ph}L${left},${top+ph}Z"/>
-      <path class="chart-line income" d="${line('income')}"/>
-      <path class="chart-line expense" d="${line('expense')}"/>
+      ${['income','expense'].map(k=>`<path class="chart-area ${k}" fill="url(#fill-${k})" d="${line(k)}${ends}"/>`).join('')}
+      <line class="chart-cursor" y1="${top}" y2="${top+ph}"/>
+      ${['income','expense'].map(k=>`<path class="chart-line ${k}" d="${line(k)}"/>`).join('')}
+      ${['income','expense'].map(k=>`<circle class="chart-halo ${k}" cx="${x(points.length-1)}" cy="${y(end[k])}" r="4.5"/><circle class="chart-dot ${k}" cx="${x(points.length-1)}" cy="${y(end[k])}" r="4.5"/>`).join('')}
+      <circle class="chart-mark income" r="5"/><circle class="chart-mark expense" r="5"/>
       ${points.map((p,i)=>i%step===0||i===points.length-1&&i%step>step/2?`<text class="chart-text" text-anchor="middle" x="${x(i)}" y="${H-6}">${p.label}</text>`:'').join('')}
     </svg>
+    <div class="chart-tip" role="status"><strong></strong><span><i class="key income"></i>Income<b></b></span><span><i class="key expense"></i>Expenses<b></b></span><span class="total"><i class="key"></i>Surplus<b></b></span></div>
+    </div>
     <p class="card-note">Owner funding, withdrawals and transfers are not included.${period==='all'?' Showing the last 12 active months.':''}</p>
   </section>`;
 }
@@ -627,26 +642,22 @@ function reportsPage(){
 
 /* ---------- Settings ---------- */
 function settingsPage(){
-  const bank=invoiceBank(null,state.company), saved=state.company.bankInfo||DEFAULT_BANK_INFO, locked=store.role!=='owner'?'disabled':'';
+  const saved=bankForInvoice(state.company), locked=store.role!=='owner'?'disabled':'';
   return `${intro('Settings','Company profile, appearance and backups.')}
   <div class="split wide-left">
+    <div class="stack">
     <section class="card">
       ${cardHead('Company profile','Shown on invoices and salary slips.')}
       <form id="company-form">
         ${field('Company name','companyName','text',state.company.name,`required maxlength="100" ${locked}`)}
-        <h3>Bank details for invoices</h3>
-        <div class="form-grid">
-          ${field('Bank name','bankName','text',bank.bankName,`maxlength="100" ${locked}`)}
-          ${field('Account title','accountTitle','text',bank.accountTitle,`maxlength="100" ${locked}`)}
-          ${field('Account number','accountNumber','text',bank.accountNumber,`maxlength="50" ${locked}`)}
-          ${field('IBAN','iban','text',bank.iban,`maxlength="50" ${locked}`)}
-        </div>
-        ${field('Payment note','note','text',saved.note??DEFAULT_BANK_INFO.note,`maxlength="500" ${locked}`)}
-        ${field('Terms','terms','text',saved.terms??DEFAULT_BANK_INFO.terms,`maxlength="500" ${locked}`)}
+        ${field('Payment note','note','text',saved.note,`maxlength="500" ${locked}`)}
+        ${field('Terms','terms','text',saved.terms,`maxlength="500" ${locked}`)}
         <div class="form-error" role="alert"></div>
         ${locked?'<p class="note">Only the workspace owner can change these details.</p>':'<button class="btn primary" type="submit">Save changes</button>'}
       </form>
     </section>
+    ${bankCard(!locked)}
+    </div>
     <div class="stack">
       <section class="card">
         ${cardHead('Appearance')}
@@ -663,6 +674,67 @@ function settingsPage(){
       </section>
     </div>
   </div>`;
+}
+
+function bankCard(editable){
+  const banks=companyBanks(state.company), full=banks.length>=MAX_BANK_ACCOUNTS;
+  return `<section class="card">
+    ${cardHead('Bank accounts for invoices','Clients pay into these. The default is used unless another account matches the invoice currency.',editable&&!full?action('add-bank','Add bank account','plus','small'):'')}
+    <ul class="bank-list">${banks.map((b,i)=>`<li>
+      <span class="tile">${icon('bank')}</span>
+      <div><strong>${e(b.bankName||'Bank account')}<span class="tag">${currencyOf(b)}</span>${i?'':'<span class="tag default">Default</span>'}</strong>
+        <span>${e(b.accountTitle)}</span>
+        ${b.accountNumber?`<span>Account <b>${e(b.accountNumber)}</b></span>`:''}
+        ${b.iban?`<span>IBAN <b>${e(b.iban)}</b></span>`:''}
+        ${b.iban&&!validIban(b.iban)?`<span class="negative">This IBAN looks wrong. Check it against your bank.</span>`:''}
+      </div>
+      ${editable?`<div class="bank-actions">${i?`<button type="button" class="btn small" data-action="default-bank" data-id="${i}" aria-label="${e(`Make ${b.bankName} the default`)}">Make default</button>`:''}${iconAction('edit-bank',i,`Edit ${b.bankName}`,'edit')}${banks.length>1?iconAction('delete-bank',i,`Delete ${b.bankName}`,'trash','danger'):''}</div>`:''}
+    </li>`).join('')}</ul>
+    ${full?`<p class="card-note">You can save up to ${MAX_BANK_ACCOUNTS} bank accounts.</p>`:''}
+  </section>`;
+}
+// Saves a changed list, unless someone else changed the accounts while the dialog was open.
+async function saveBanks(before,list,detail){
+  if(JSON.stringify(companyBanks(state.company))!==JSON.stringify(before)) throw new Error('The bank accounts were changed elsewhere. Close this and try again.');
+  await store.saveBankAccounts(list,detail);
+}
+function showBank(index=-1){
+  if(store.role!=='owner') return;
+  const banks=structuredClone(companyBanks(state.company)), b=banks[index];
+  if(index>=0&&!b) return;
+  modal(b?'Edit bank account':'Add bank account','Shown to clients on invoices.',`<form id="bank-form">
+    <div class="form-grid">
+      ${field('Bank name','bankName','text',b?.bankName||'','required maxlength="100" placeholder="e.g. Meezan Bank"')}
+      ${select('Currency','currency',currencyOptions(),currencyOf(b))}
+    </div>
+    ${field('Account title','accountTitle','text',b?.accountTitle||'','required maxlength="100"')}
+    ${field('Account number','accountNumber','text',b?.accountNumber||'','maxlength="50" autocomplete="off"')}
+    ${field('IBAN','iban','text',b?.iban||'','maxlength="50" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. PK followed by 22 characters"')}
+    ${index===0?'':'<label class="check"><input type="checkbox" name="makeDefault">Make this the default account</label>'}
+    ${b?'<p class="help">Invoices already created keep the details they were made with.</p>':''}
+    ${formEnd(b?'Save changes':'Add account')}
+  </form>`,{submit:async d=>{
+    const others=banks.filter((_,i)=>i!==index), next=validateBankAccount(Object.fromEntries([...BANK_FIELDS,'currency'].map(k=>[k,d.get(k)])),others);
+    const list=d.get('makeDefault')?[next,...others]:b?banks.map((x,i)=>i===index?next:x):[...banks,next];
+    await saveBanks(banks,list,`${next.bankName} ${b?'updated':'added'}`);
+    closeModal();
+    toast(`${next.bankName} ${b?'updated':'added'}.`);
+  }});
+}
+async function makeDefaultBank(index){
+  const banks=structuredClone(companyBanks(state.company)), b=banks[index];
+  if(!b||store.role!=='owner') return;
+  await saveBanks(banks,[b,...banks.filter((_,i)=>i!==index)],`${b.bankName} is the default`);
+  toast(`${b.bankName} is now the default.`);
+}
+function deleteBank(index){
+  const banks=structuredClone(companyBanks(state.company)), b=banks[index];
+  if(!b||store.role!=='owner') return;
+  confirmDialog(`Delete ${b.bankName}?`,'New invoices will not offer this account. Invoices already created keep their details.','Delete account',async()=>{
+    await saveBanks(banks,banks.filter((_,i)=>i!==index),`${b.bankName} deleted`);
+    closeModal();
+    toast(`${b.bankName} deleted.`);
+  });
 }
 
 /* ---------- Dialogs ---------- */
@@ -810,8 +882,10 @@ function showInvoice({id='',clientId='',desc='',rate='',currency=''}={}){
   if(!canWrite()) return;
   const inv=id?state.invoices.find(i=>i.id===id):null, clients=state.clients||[], packages=packageList();
   if(id&&!inv) return;
-  const bank=invoiceBank(inv,state.company), gross=inv?inv.amountPaisa+(inv.discountPaisa||0):0;
+  const banks=companyBanks(state.company), bankIndex=b=>banks.findIndex(x=>BANK_FIELDS.every(k=>(x[k]||'')===(b[k]||'')));
+  const gross=inv?inv.amountPaisa+(inv.discountPaisa||0):0;
   const startCurrency=inv?currencyOf(inv):currency||currencyOf(clients.find(c=>c.id===clientId)), locked=inv?.paidPaisa>0;
+  const bank=inv?invoiceBank(inv,state.company):bankForInvoice(state.company,startCurrency), bankAt=bankIndex(bank);
   const items=inv?.items?.length?inv.items:inv?[{description:inv.title,quantity:1,ratePaisa:gross}]:null;
   modal(inv?`Edit invoice #${inv.number}`:'New invoice','',`<form id="invoice-form">
     <div class="form-grid">
@@ -839,6 +913,7 @@ function showInvoice({id='',clientId='',desc='',rate='',currency=''}={}){
       <div><span>Balance due</span><output id="sum-due"></output></div>
     </div>
     ${inv?'':`<div id="deposit" hidden>${select('Payment received in','depositAccountId',[])}</div>`}
+    ${select('Client pays into','bankChoice',[...banks.map((b,i)=>[String(i),`${b.bankName} (${currencyOf(b)})${b.accountNumber||b.iban?` · ${(b.accountNumber||b.iban).slice(-4)}`:''}`]),['','Other details']],bankAt<0?'':String(bankAt))}
     <details class="advanced"><summary>Bank details, note and terms</summary>
       <div class="form-grid">
         ${field('Bank name','bankName','text',bank.bankName,'maxlength="100"')}${field('Account title','accountTitle','text',bank.accountTitle,'maxlength="100"')}
@@ -904,6 +979,23 @@ function showInvoice({id='',clientId='',desc='',rate='',currency=''}={}){
     get('depositAccountId').innerHTML=list.length?list.map(a=>`<option value="${e(a.id)}">${e(a.name)}</option>`).join(''):`<option value="">No ${code()} account yet</option>`;
   };
   const setDue=()=>{ if(!get('due').dataset.manual&&get('issued').value) get('due').value=addDays(get('issued').value,termDays(get('paymentTerms').value)); };
+  const useBank=index=>{
+    const b=banks[index];
+    get('bankChoice').value=b?String(index):'';
+    if(b) for(const k of BANK_FIELDS) get(k).value=b[k]||'';
+  };
+  get('bankChoice').addEventListener('change',ev=>{
+    get('bankChoice').dataset.manual='1';
+    if(ev.target.value!=='') useBank(Number(ev.target.value));
+    else form.querySelector('details.advanced').open=true;
+  });
+  for(const k of BANK_FIELDS) get(k).addEventListener('input',()=>{
+    get('bankChoice').dataset.manual='1';
+    const i=bankIndex(Object.fromEntries(BANK_FIELDS.map(x=>[x,get(x).value])));
+    get('bankChoice').value=i<0?'':String(i);
+  });
+  // A new invoice follows its currency until a bank is picked by hand.
+  const matchBank=()=>{ if(!inv&&!get('bankChoice').dataset.manual) useBank(bankIndex(bankForInvoice(state.company,code()))); };
   const addLine=(...args)=>{ $('#line-items').insertAdjacentHTML('beforeend',lineItem(...args)); recalc(); };
 
   form.addEventListener('input',recalc);
@@ -912,6 +1004,7 @@ function showInvoice({id='',clientId='',desc='',rate='',currency=''}={}){
   for(const name of ['issued','paymentTerms']) get(name).addEventListener('change',setDue);
   get('currency').addEventListener('change',()=>{
     listDepositAccounts();
+    matchBank();
     recalc();
     toast('Amounts are not converted. Check each rate.');
   });
@@ -949,6 +1042,7 @@ function showInvoice({id='',clientId='',desc='',rate='',currency=''}={}){
       get('currency').value=currencyOf(c);
       form.querySelectorAll('.item-rate').forEach(x=>x.value='');
       listDepositAccounts();
+      matchBank();
     }
     const first=form.querySelector('.line-item');
     if(c.type==='monthly'&&c.monthlyRatePaisa&&!first.querySelector('.item-desc').value){
@@ -1468,7 +1562,12 @@ const actions={
   'delete-salary-slip':confirmDeleteSlip,
   'print-salary-slip':id=>printDocument(documentOf.slip(id)),
   'download-salary-slip-pdf':id=>downloadPdf(documentOf.slip(id)),
-  'auth-tab-login':()=>{ authTab='login'; render(); },
+  'auth-tab-login':()=>{ authTab='login'; resetSent=''; render(); },
+  'auth-tab-reset':()=>{ authTab='reset'; resetSent=''; render(); },
+  'add-bank':()=>showBank(),
+  'edit-bank':index=>showBank(Number(index)),
+  'default-bank':index=>makeDefaultBank(Number(index)),
+  'delete-bank':index=>deleteBank(Number(index)),
   'auth-tab-create':()=>{ authTab='create'; render(); },
   'toggle-password':(id,b)=>{
     const input=$('#f-password'), show=input.type==='password';
@@ -1560,24 +1659,37 @@ document.addEventListener('submit',ev=>{
     ev.preventDefault();
     submitForm(form,async()=>{
       const d=new FormData(form), workspaceId=d.get('workspaceId').trim();
-      let config;
-      try{ config=JSON.parse(d.get('config')); }catch{ throw new Error('The Firebase configuration must be valid JSON.'); }
+      const config=getSavedConfig()?.config||firebaseConfig;
       const {connectFirebase}=await import('./firebase-service.js');
       const next=await connectFirebase(config,{email:d.get('email').trim(),password:d.get('password'),workspaceId,create:authTab==='create',companyName:d.get('companyName')?.trim()});
       location.hash='#overview';
       openWorkspace(next,config,workspaceId);
     });
   }
+  if(form.id==='reset-form'){
+    ev.preventDefault();
+    submitForm(form,async()=>{
+      const email=new FormData(form).get('email').trim(), {sendPasswordReset}=await import('./firebase-service.js');
+      await sendPasswordReset(getSavedConfig()?.config||firebaseConfig,email);
+      resetSent=email;
+      render();
+    });
+  }
   if(form.id==='company-form'){
     ev.preventDefault();
     submitForm(form,async()=>{
       const d=new FormData(form);
-      await store.updateCompany(d.get('companyName').trim(),Object.fromEntries(['bankName','accountTitle','accountNumber','iban','note','terms'].map(k=>[k,d.get(k).trim()])));
+      await store.updateCompany(d.get('companyName').trim(),{...bankForInvoice(state.company),...Object.fromEntries(BANK_FIELDS.map(k=>[k,companyBanks(state.company)[0][k]])),note:d.get('note').trim(),terms:d.get('terms').trim()});
       toast('Company profile saved.');
     });
   }
 });
 
+// A wrong workspace ID must be visible before the browser can point at it.
+document.addEventListener('invalid',ev=>ev.target.closest?.('details')?.setAttribute('open',''),true);
+for(const type of ['keydown','keyup']) document.addEventListener(type,ev=>{
+  if(ev.target.id==='f-password'&&ev.getModifierState) $('#caps-hint')?.toggleAttribute('hidden',!ev.getModifierState('CapsLock'));
+});
 document.addEventListener('keydown',ev=>{
   const dialog=$('#modal-root .modal');
   if((ev.metaKey||ev.ctrlKey)&&ev.key.toLowerCase()==='k'&&!dialog){

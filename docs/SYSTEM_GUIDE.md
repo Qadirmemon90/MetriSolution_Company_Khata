@@ -28,7 +28,7 @@ Main workflow:
 | Team & payroll | Team roster, monthly targets, paid/remaining, salary payments, salary slips | Salary paid is operating expense |
 | Owner movements | Co-founder contribution and withdrawal through ledger | Cash movement, excluded from operating surplus |
 | Reports | Income, expenses, surplus, owner movements, receivables, exports | Cash-basis management report |
-| Settings | Company name, theme, cloud connection, backup, activity | Owner-only profile changes in cloud |
+| Settings | Company name, bank accounts for invoices, theme, cloud connection, backup, activity | Owner-only profile changes in cloud |
 
 The base currency is PKR; accounts, invoices, clients, salaries and slips can also use USD, GBP, EUR, AED or SAR. The business timezone is Asia/Karachi.
 
@@ -67,6 +67,7 @@ There is no separate Node.js backend in this implementation. Browser UI calls th
 | `domain.js` | Money conversion, validation, balances, report calculations |
 | `documents.js` | Invoice and salary slip layout for screen, print, PDF and HTML |
 | `motion.js` | Animations |
+| `chart.js` | Cash flow chart lines and details under the pointer |
 | `data.js` | In-memory store for automated tests, default services, shared checks |
 | `firebase-service.js` | Auth, listeners, batched writes and transactions |
 | Firestore Security Rules | Membership, role authorization, schema checks and immutable records |
@@ -81,7 +82,7 @@ Every operational collection is nested under the company. Do not use a global co
 
 | Path | Main fields | Lifecycle |
 | --- | --- | --- |
-| `companies/{companyId}` | name, currency, timezone, ownerUid, createdAt | Create with owner membership; owner may rename |
+| `companies/{companyId}` | name, currency, timezone, ownerUid, bankInfo?, bankAccounts? (1–6, the first is the default), createdAt | Create with owner membership; owner may change name and bank details |
 | `companies/{companyId}/members/{uid}` | role, email, createdAt | Initial owner bootstrap; other members via trusted administrator |
 | `…/accounts/{id}` | id, name, type, openingPaisa, currency?, createdAt, createdBy | Create; opening fixed |
 | `…/transactions/{id}` | id, kind, amountPaisa, date, description, category, party, accountId, toAccountId, employeeId, invoiceId, toAmountPaisa?, invoicePaisa?, createdAt, createdBy | Create; immutable |
@@ -139,7 +140,7 @@ Activity records are append-only client-visible events attributed to the authent
 3. Enable Authentication → Email/Password. Configure the project's password policy and verify deployment domains under Authorized Domains.
 4. Create a Cloud Firestore Standard database in production mode. Choose its region deliberately before adding company records.
 5. Deploy this package's `firestore.rules` and `firestore.indexes.json` using the Firebase CLI, or paste the complete rules into the Rules editor and publish them. Do not leave the database open while setting up.
-6. Set `firebaseConfig` in `dist/firebase-config.js`, or paste an equivalent JSON object under **Advanced** on the sign-in page. Required keys: apiKey, authDomain, projectId and appId. Other Firebase web config fields may be retained.
+6. Set `firebaseConfig` in `dist/firebase-config.js`. Required keys: apiKey, authDomain, projectId and appId. Other Firebase web config fields may be retained.
 7. Serve over HTTP locally or HTTPS when hosted. Open the app and choose **Create a workspace** on the sign-in page.
 8. Enter a unique workspace ID such as `metrisolution`, company name, email and a password of at least 12 characters. Root company and owner membership are created atomically. An existing email can authenticate to create a new workspace with an unused ID.
 9. Add actual opening balances before entering subsequent payments. Do not enter both an historical balance and the historical transactions it already includes.

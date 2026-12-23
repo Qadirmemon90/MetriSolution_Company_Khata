@@ -1,4 +1,4 @@
-import {uid,today,addDays,termDays,validateAccount,validateEmployee,validateTransaction,validateInvoice,validateClient,DEFAULT_BANK_INFO,formatMonthYear,validateSalarySlip,currencyOf,currencyField,accountCurrency,settledPaisa,nextInvoiceNumber} from './domain.js';
+import {uid,today,addDays,termDays,validateAccount,validateEmployee,validateTransaction,validateInvoice,validateClient,DEFAULT_BANK_INFO,bankForInvoice,bankAccountsPatch,formatMonthYear,validateSalarySlip,currencyOf,currencyField,accountCurrency,settledPaisa,nextInvoiceNumber} from './domain.js';
 const KEY='metrisolution.khata.demo.v2';
 
 export const DEFAULT_CLIENTS = [
@@ -493,7 +493,7 @@ export function monthlyInvoicesDue(state, month, automatic = false) {
       isMonthlyRecurring: true,
       revision: 0,
       items: [{ description: `${service} · Monthly Retainer (${monthName})`, quantity: 1, ratePaisa: rate, amountPaisa: rate }],
-      bankInfo: { ...(state.company.bankInfo || DEFAULT_BANK_INFO) }
+      bankInfo: bankForInvoice(state.company, currencyOf(client))
     };
     invoices.push(invoice);
     due.push(invoice);
@@ -749,6 +749,11 @@ export class DemoStore {
       s.company.name = name;
       if (bankInfo) s.company.bankInfo = { ...(s.company.bankInfo || DEFAULT_BANK_INFO), ...bankInfo };
     });
+  }
+
+  async saveBankAccounts(list, detail) {
+    const patch = bankAccountsPatch(this.state.company, list);
+    return this.mutate('Bank accounts updated', detail, s => { Object.assign(s.company, patch); });
   }
 
   async addSalarySlip(slip) {

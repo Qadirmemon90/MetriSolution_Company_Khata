@@ -1,5 +1,5 @@
 import {emptyState,prepareReceipt,assertInvoiceNumberFree,assertCurrencyUnchanged,depositAccount,monthlyInvoicesDue,DEFAULT_SERVICES} from './data.js';
-import {uid,validateAccount,validateEmployee,validateTransaction,validateInvoice,validateClient,validateSalarySlip,today,settledPaisa} from './domain.js';
+import {uid,validateAccount,validateEmployee,validateTransaction,validateInvoice,validateClient,validateSalarySlip,today,settledPaisa,bankAccountsPatch} from './domain.js';
 const SDK='13.0.0'; // Version documented by Firebase web setup on 2026-10-16.
 let modulesPromise;
 async function sdk(){return modulesPromise??=Promise.all([import(`https://www.gstatic.com/firebasejs/${SDK}/firebase-app.js`),import(`https://www.gstatic.com/firebasejs/${SDK}/firebase-auth.js`),import(`https://www.gstatic.com/firebasejs/${SDK}/firebase-firestore.js`)]).then(([app,auth,db])=>({...app,...auth,...db}));}
@@ -34,6 +34,11 @@ export async function connectFirebase(config,{email,password,workspaceId,create=
   const userRole=await resolveRole(f,db,workspaceId,user);
   const store=new FirebaseStore(f,db,auth,workspaceId,userRole,user);
   await store.start();return store;
+}
+// Never says whether the email has an account, so the form cannot be used to find out who does.
+export async function sendPasswordReset(config,email){
+  const f=await sdk(),{auth}=openProject(f,config);
+  try{await f.sendPasswordResetEmail(auth,email);}catch(err){if(err.code!=='auth/user-not-found')throw err;}
 }
 async function resolveRole(f,db,workspaceId,user){
   const [company,member]=await Promise.all([
@@ -252,6 +257,14 @@ export class FirebaseStore {
     const batch=this.f.writeBatch(this.db),id=uid();
     batch.update(this.f.doc(this.db,'companies',this.id),patch);
     this.audit(batch,id,'Company updated',name);
+    await batch.commit();
+  }
+  async saveBankAccounts(list,detail){
+    this.requireWrite();
+    if(this.role!=='owner')throw new Error('Only the owner can change company settings.');
+    const batch=this.f.writeBatch(this.db);
+    batch.update(this.f.doc(this.db,'companies',this.id),bankAccountsPatch(this.state.company,list));
+    this.audit(batch,uid(),'Bank accounts updated',detail);
     await batch.commit();
   }
   async addSalarySlip(slip){

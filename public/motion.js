@@ -87,21 +87,23 @@ function heightAt(pts,x){
 function moveChart(root,from){
   const svg=root.querySelector('.chart');
   if(!svg) return;
-  const now=chart(root), area=svg.querySelector('.chart-area'), areaEnd=area.getAttribute('d');
+  const now=chart(root), areaEnd=svg.querySelector('.chart-area').getAttribute('d');
   if(from?.income===now.income&&from?.expense===now.expense) return;
-  const floor=Number(areaEnd.match(/,([\d.]+)Z$/)?.[1]), left=points(now.income)[0][0], right=628, N=90;
+  const floor=Number(areaEnd.match(/,([\d.]+)Z$/)?.[1]), left=points(now.income)[0][0], right=points(now.income).at(-1)[0], N=90;
   const xs=Array.from({length:N+1},(_,i)=>left+(right-left)*i/N);
   const lines=['income','expense'].map(name=>{
     const old=from?points(from[name]):[[left,floor]], next=points(now[name]);
-    return {name,path:svg.querySelector(`.chart-line.${name}`),old:xs.map(x=>heightAt(old,x)),next:xs.map(x=>heightAt(next,x))};
+    const area=svg.querySelector(`.chart-area.${name}`);
+    return {name,area,areaEnd:area.getAttribute('d'),dots:[...svg.querySelectorAll(`.chart-dot.${name},.chart-halo.${name}`)],path:svg.querySelector(`.chart-line.${name}`),old:xs.map(x=>heightAt(old,x)),next:xs.map(x=>heightAt(next,x))};
   });
   tween(1000,k=>{
     for(const l of lines){
       const d=xs.map((x,i)=>`${i?'L':'M'}${x.toFixed(1)},${(l.old[i]+(l.next[i]-l.old[i])*k).toFixed(1)}`).join('');
       l.path.setAttribute('d',d);
-      if(l.name==='income') area.setAttribute('d',`${d}L${right},${floor}L${left},${floor}Z`);
+      l.area.setAttribute('d',`${d}L${right},${floor}L${left},${floor}Z`);
+      l.dots.forEach(c=>c.setAttribute('cy',l.old[N]+(l.next[N]-l.old[N])*k));
     }
-  },()=>{ lines.forEach(l=>l.path.setAttribute('d',now[l.name])); area.setAttribute('d',areaEnd); });
+  },()=>{ lines.forEach(l=>{ l.path.setAttribute('d',now[l.name]); l.area.setAttribute('d',l.areaEnd); l.dots.forEach(c=>c.setAttribute('cy',l.next[N])); }); });
   svg.querySelectorAll('.chart-text').forEach(t=>t.animate([{opacity:0},{opacity:1}],{duration:500}));
 }
 function moveBars(root,from){
@@ -143,7 +145,9 @@ export function leave(el){
   ghost.setAttribute('aria-hidden','true');
   document.body.append(ghost);
   ghost.querySelector('.modal')?.animate([{transform:'none'},{transform:'translateY(14px)'}],{duration:200,easing:'ease-in',fill:'forwards'});
-  ghost.animate([{opacity:1},{opacity:0}],{duration:200,easing:'ease-in',fill:'forwards'}).finished.finally(()=>ghost.remove());
+  const boot=ghost.classList.contains('boot');
+  if(boot) ghost.querySelector('.boot-mark').animate([{transform:'none'},{transform:'scale(1.25)'}],{duration:450,easing:EASE,fill:'forwards'});
+  ghost.animate([{opacity:1},{opacity:0}],{duration:boot?450:200,easing:'ease-in',fill:'forwards'}).finished.finally(()=>ghost.remove());
 }
 // The new theme opens as a circle from the bottom right corner until it covers the top left one.
 // Browsers without view transitions switch at once.
