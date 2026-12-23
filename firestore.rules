@@ -30,6 +30,7 @@ service cloud.firestore {
     //   - name: string (1–80 chars, required) - Account title
     //   - type: string ('Bank', 'Cash', 'Wallet', required)
     //   - openingPaisa: int (0 to 100B paisa, required)
+    //   - currency: string (optional; one of PKR, USD, GBP, EUR, AED, SAR; missing means PKR)
     //   - createdAt: timestamp, createdBy: string (immutable)
     //
     // Subcollection: companies/{companyId}/employees/{id}
@@ -39,6 +40,7 @@ service cloud.firestore {
     //   - name: string (1–120 chars, required) - Employee full name
     //   - role: string (1–120 chars, required) - Job title / position
     //   - salaryPaisa: int (1 to 100B paisa, required) - Monthly compensation
+    //   - currency: string (optional, missing means PKR)
     //   - email: string (optional, valid email format, max 254 chars)
     //   - joined: string (YYYY-MM-DD date format, required)
     //   - createdAt: timestamp, createdBy: string (immutable)
@@ -64,6 +66,7 @@ service cloud.firestore {
     //   - deductionsPaisa: int (optional, >= 0)
     //   - grossPaisa: int (>= 0, <= 100B, required)
     //   - netSalaryPaisa: int (> 0, <= 100B, required)
+    //   - currency: string (optional, missing means PKR; same as the employee's currency)
     //   - notes: string (optional, max 500 chars)
     //   - createdAt: timestamp, createdBy: string (immutable)
     //
@@ -93,6 +96,7 @@ service cloud.firestore {
     //   - serviceName: string (optional, 1–180 chars)
     //   - monthlyRatePaisa: int (optional, >= 0, <= 100B)
     //   - monthlyDiscountPaisa: int (optional, >= 0, <= 100B)
+    //   - currency: string (optional, missing means PKR)
     //   - billingDay: int (optional, 1–31)
     //   - paymentTerms: string (optional, 1–40 chars)
     //   - autoInvoice: bool (optional)
@@ -115,6 +119,7 @@ service cloud.firestore {
     //   - discountPaisa: int (optional, >= 0, <= 100B)
     //   - amountPaisa: int (> 0, <= 100B, required) - Net payable invoice total
     //   - paidPaisa: int (>= 0, <= amountPaisa, required) - Amount paid to date
+    //   - currency: string (optional, missing means PKR; fixed once a payment is recorded)
     //   - issued: string (YYYY-MM-DD format, required)
     //   - due: string (YYYY-MM-DD format, due >= issued, required)
     //   - paymentTerms: string (optional, max 40 chars)
@@ -141,6 +146,8 @@ service cloud.firestore {
     //   - employeeId: string (required for salary; must be empty otherwise)
     //   - invoiceId: string (optional, references invoice if invoice receipt)
     //   - salarySlipId: string (optional, references salary slip if salary payment)
+    //   - toAmountPaisa: int (transfers between currencies only: amount received, in the destination currency)
+    //   - invoicePaisa: int (receipts in another currency only: amount settled, in the invoice currency)
     //   - createdAt: timestamp, createdBy: string (immutable)
     //
     // Subcollection: companies/{companyId}/reversals/{id}
@@ -246,6 +253,21 @@ service cloud.firestore {
 
     function accountCurrency(c, id) {
       return get(/databases/$(database)/documents/companies/$(c)/accounts/$(id)).data.get('currency', 'PKR');
+    }
+
+    // The amount a transfer adds to its destination is stored only when the two currencies differ.
+    function validTransferAmounts(c, data) {
+      return accountCurrency(c, data.accountId) == accountCurrency(c, data.toAccountId)
+        ? !('toAmountPaisa' in data)
+        : ('toAmountPaisa' in data && amount(data.toAmountPaisa));
+    }
+
+    function employeeCurrency(c, id) {
+      return get(/databases/$(database)/documents/companies/$(c)/employees/$(id)).data.get('currency', 'PKR');
+    }
+
+    function optionalAmount(data, field) {
+      return !(field in data) || (data[field] is int && data[field] >= 0 && data[field] <= 100000000000);
     }
 
     // Part of a receipt that settles the invoice, in the invoice's currency.
@@ -387,6 +409,7 @@ service cloud.firestore {
         && data.id == id
         && text(data.slipNumber, 50)
         && exists(/databases/$(database)/documents/companies/$(c)/employees/$(data.employeeId))
+        && employeeCurrency(c, data.employeeId) == data.get('currency', 'PKR')
         && text(data.employeeName, 120)
         && text(data.role, 120)
         && data.month.matches('^[0-9]{4}-[0-9]{2}$')
@@ -400,8 +423,13 @@ service cloud.firestore {
         )
         && (!('accountName' in data) || optionalText(data.accountName, 80))
         && data.basicPaisa is int && data.basicPaisa >= 0 && data.basicPaisa <= 100000000000
-        && (!('allowancesPaisa' in data) || (data.allowancesPaisa is int && data.allowancesPaisa >= 0 && data.allowancesPaisa <= 100000000000))
-        && (!('deductionsPaisa' in data) || (data.deductionsPaisa is int && data.deductionsPaisa >= 0 && data.deductionsPaisa <= 100000000000))
+        && optionalAmount(data, 'allowancesPaisa') && optionalAmount(data, 'deductionsPaisa')
+        && optionalAmount(data, 'medicalPaisa') && optionalAmount(data, 'conveyancePaisa')
+        && optionalAmount(data, 'bonusPaisa') && optionalAmount(data, 'otherAllowancePaisa')
+        && optionalAmount(data, 'taxPaisa') && optionalAmount(data, 'advancePaisa')
+        && optionalAmount(data, 'leavesPaisa') && optionalAmount(data, 'otherDeductionPaisa')
+        && optionalAmount(data, 'totalDeductionsPaisa')
+        && data.netSalaryPaisa <= data.grossPaisa
         && data.grossPaisa is int && data.grossPaisa >= 0 && data.grossPaisa <= 100000000000
         && amount(data.netSalaryPaisa)
         && (!('notes' in data) || optionalText(data.notes, 500))
@@ -445,11 +473,8 @@ service cloud.firestore {
           'party', 'accountId', 'toAccountId', 'employeeId', 'invoiceId',
           'salarySlipId', 'toAmountPaisa', 'invoicePaisa', 'createdAt', 'createdBy'
         ])
-        && (!('toAmountPaisa' in data) || (data.kind == 'transfer' && amount(data.toAmountPaisa)))
+        && (data.kind == 'transfer' ? validTransferAmounts(c, data) : !('toAmountPaisa' in data))
         && (!('invoicePaisa' in data) || (data.kind == 'income' && data.get('invoiceId', '') != '' && amount(data.invoicePaisa)))
-        && (data.kind != 'transfer'
-            || accountCurrency(c, data.accountId) == accountCurrency(c, data.toAccountId)
-            || 'toAmountPaisa' in data)
         && data.id == id
         && data.kind in ['income', 'expense', 'funding', 'drawing', 'transfer', 'salary']
         && amount(data.amountPaisa)
@@ -464,8 +489,9 @@ service cloud.firestore {
         )
         && (
           (data.kind == 'salary' && (
-            exists(/databases/$(database)/documents/companies/$(c)/employees/$(data.employeeId)) ||
-            ('salarySlipId' in data && data.salarySlipId != '')
+            exists(/databases/$(database)/documents/companies/$(c)/employees/$(data.employeeId))
+              ? accountCurrency(c, data.accountId) == employeeCurrency(c, data.employeeId)
+              : ('salarySlipId' in data && data.salarySlipId != '')
           ))
           || (data.kind != 'salary' && data.employeeId == '')
         )
