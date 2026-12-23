@@ -6,7 +6,7 @@ import { smoothPath } from '../dist/chart.js';
 const memory = new Map();
 globalThis.localStorage = { getItem: k => memory.get(k) ?? null, setItem: (k, v) => memory.set(k, String(v)), removeItem: k => memory.delete(k) };
 const { DemoStore, monthlyInvoicesDue } = await import('../dist/data.js');
-const { DEFAULT_BANK_INFO, addDays, amountInWords, fullMoney, invoiceBank, nextSlipNumber, summary, termDays, today, totalsByCurrency, validateClient } = await import('../dist/domain.js');
+const { DEFAULT_BANK_INFO, bankForInvoice, companyBanks, validIban, validateBankAccount, addDays, amountInWords, fullMoney, invoiceBank, nextSlipNumber, summary, termDays, today, totalsByCurrency, validateClient } = await import('../dist/domain.js');
 const { documentPage, escapeHtml, fileName, invoiceMarkup } = await import('../dist/documents.js');
 
 async function emptyStore() {
@@ -113,4 +113,32 @@ test('the smooth cash flow line passes through every total and never dips below 
   for (const [x, y] of pts) assert.ok(drawn.some(p => p[0] === x && p[1] === y), `${x},${y}`);
   drawn.slice(1).forEach((p, i) => assert.ok(p[1] <= drawn[i][1] && p[0] >= drawn[i][0]));
   assert.match(smoothPath([[5, 5]]), /^M5\.0,5\.0/);
+});
+
+// Published example IBANs, not real accounts.
+const pkBank = { bankName: 'Bank One', accountTitle: 'Acme', accountNumber: '111', iban: 'PK36SCBL0000001123456702' };
+const gbBank = { bankName: 'Bank Two', accountTitle: 'Acme', accountNumber: '', iban: 'GB82 WEST 1234 5698 7654 32', currency: 'GBP' };
+
+test('IBANs with a missing or wrong character are refused', () => {
+  assert.ok(validIban(pkBank.iban) && validIban(gbBank.iban));
+  assert.ok(!validIban('PK36SCBL000000112345670') && !validIban('PK36SCBL0000001123456703') && !validIban('hello'));
+  assert.equal(validateBankAccount(gbBank).iban, 'GB82WEST12345698765432');
+  assert.throws(() => validateBankAccount({ ...pkBank, iban: 'PK36SCBL000000112345670' }), /IBAN/);
+  assert.throws(() => validateBankAccount({ ...pkBank, iban: '', accountNumber: '' }), /account number or an IBAN/);
+  assert.throws(() => validateBankAccount(pkBank, [pkBank]), /already in the list/);
+});
+
+test('several bank accounts: the first is the default and an invoice uses the one in its currency', async () => {
+  const store = await emptyStore();
+  await store.updateCompany('Acme', { ...DEFAULT_BANK_INFO, note: 'Pay early', terms: 'Net 15' });
+  assert.equal(companyBanks(store.state.company).length, 1);
+  await store.saveBankAccounts([validateBankAccount(pkBank), validateBankAccount(gbBank)], 'added');
+  const company = store.state.company;
+  assert.equal(invoiceBank({}, company).bankName, 'Bank One');
+  assert.deepEqual(bankForInvoice(company, 'GBP'), { bankName: 'Bank Two', accountTitle: 'Acme', accountNumber: '', iban: 'GB82WEST12345698765432', note: 'Pay early', terms: 'Net 15' });
+  assert.equal(bankForInvoice(company, 'USD').bankName, 'Bank One');
+  store.state.clients = [{ id: 'c', ...retainer({ currency: 'GBP' }) }];
+  assert.equal(monthlyInvoicesDue(store.state, today().slice(0, 7))[0].bankInfo.bankName, 'Bank Two');
+  await assert.rejects(store.saveBankAccounts([], 'none'), /at least one/);
+  await assert.rejects(store.saveBankAccounts(Array(7).fill(pkBank), 'many'), /up to 6/);
 });

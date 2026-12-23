@@ -74,6 +74,48 @@ export function invoiceBank(invoice, company) {
   return filled(invoice?.bankInfo) ? invoice.bankInfo : filled(company?.bankInfo) ? company.bankInfo : DEFAULT_BANK_INFO;
 }
 
+/* ---------- Bank accounts shown to clients ---------- */
+export const MAX_BANK_ACCOUNTS = 6; // firestore.rules allows the same number
+export const BANK_FIELDS = ['bankName', 'accountTitle', 'accountNumber', 'iban'];
+const bankFields = b => Object.fromEntries(BANK_FIELDS.map(k => [k, b?.[k] || '']));
+// The first account is the default. Companies saved before several accounts were possible have only bankInfo.
+export function companyBanks(company) {
+  return company?.bankAccounts?.length ? company.bankAccounts : [bankFields(invoiceBank(null, company))];
+}
+// Details for a new invoice: the default account, unless only another one is in the invoice's currency.
+export function bankForInvoice(company, currency = BASE_CURRENCY) {
+  const banks = companyBanks(company), saved = company?.bankInfo || DEFAULT_BANK_INFO;
+  const bank = banks.find(b => currencyOf(b) === currency) || banks[0];
+  return { ...bankFields(bank), note: saved.note ?? DEFAULT_BANK_INFO.note, terms: saved.terms ?? DEFAULT_BANK_INFO.terms };
+}
+// Checks the two check digits every IBAN carries, which catches a missing or mistyped character.
+export function validIban(iban) {
+  const s = iban.replace(/\s/g, '').toUpperCase();
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(s) || s.startsWith('PK') && s.length !== 24) return false;
+  let rest = 0;
+  for (const c of s.slice(4) + s.slice(0, 4)) for (const d of /\d/.test(c) ? c : String(c.charCodeAt(0) - 55)) rest = (rest * 10 + Number(d)) % 97;
+  return rest === 1;
+}
+export function validateBankAccount(bank, others = []) {
+  const b = Object.fromEntries(BANK_FIELDS.map(k => [k, String(bank[k] || '').trim()]));
+  b.iban = b.iban.replace(/\s/g, '').toUpperCase();
+  if (!b.bankName || b.bankName.length > 100) throw new Error('Enter the bank name.');
+  if (!b.accountTitle || b.accountTitle.length > 100) throw new Error('Enter the account title.');
+  if (!b.accountNumber && !b.iban) throw new Error('Enter an account number or an IBAN.');
+  if (b.accountNumber.length > 50) throw new Error('The account number is too long.');
+  if (b.iban && !validIban(b.iban)) throw new Error('This IBAN is not valid. Check it for a missing or wrong character.');
+  if (others.some(o => b.iban && o.iban === b.iban || b.accountNumber && o.accountNumber === b.accountNumber && o.bankName.toLowerCase() === b.bankName.toLowerCase())) throw new Error('This bank account is already in the list.');
+  validateCurrency(bank);
+  return { ...b, ...currencyField(bank.currency) };
+}
+// Both saved forms: the list, and its first account as the default used by every invoice without its own details.
+export function bankAccountsPatch(company, list) {
+  if (!Array.isArray(list) || !list.length) throw new Error('Keep at least one bank account.');
+  if (list.length > MAX_BANK_ACCOUNTS) throw new Error(`You can save up to ${MAX_BANK_ACCOUNTS} bank accounts.`);
+  const { note, terms } = bankForInvoice(company);
+  return { bankAccounts: list, bankInfo: { ...bankFields(list[0]), note, terms } };
+}
+
 export function formatInvoiceNote(noteTemplate, invoiceNumber) {
   const numStr = invoiceNumber ? `#${invoiceNumber}` : '#0230';
   if (!noteTemplate) return `Please share a screenshot of the transaction or mention the Invoice Number (${numStr}) in the payment reference for quick verification.`;

@@ -13,7 +13,8 @@ service cloud.firestore {
     //   - currency: string ('PKR', required) - Currency code
     //   - timezone: string ('Asia/Karachi', required) - Local timezone
     //   - ownerUid: string (immutable UID of the creator, required)
-    //   - bankInfo: map (optional bank transfer details)
+    //   - bankInfo: map (optional; default bank transfer details, invoice note and terms)
+    //   - bankAccounts: list (optional, 1–6 maps of bankName, accountTitle, accountNumber, iban, currency?; the first is the default)
     //   - createdAt: timestamp (server-generated, immutable)
     //
     // Subcollection: companies/{companyId}/members/{userId}
@@ -290,6 +291,27 @@ service cloud.firestore {
         && (!('terms' in b) || optionalText(b.terms, 500));
     }
 
+    // Adding anything but text to the text bankName is an error, which refuses the write, so the joined
+    // value also proves that every field is present and is text.
+    function validBankAccount(b) {
+      return b.keys().hasOnly(['bankName', 'accountTitle', 'accountNumber', 'iban', 'currency'])
+        && b.bankName is string && b.bankName.size() > 0
+        && (b.bankName + b.accountTitle + b.accountNumber + b.iban).size() <= 300
+        && validCurrency(b);
+    }
+
+    // Rules have no loops, so each position is checked on its own. Six is the limit because one write may use
+    // at most 1000 expressions; eight accounts already exceed it for an owner added as a member.
+    function validBankAccounts(list) {
+      return list is list && list.size() > 0 && list.size() <= 6
+        && validBankAccount(list[0])
+        && (list.size() < 2 || validBankAccount(list[1]))
+        && (list.size() < 3 || validBankAccount(list[2]))
+        && (list.size() < 4 || validBankAccount(list[3]))
+        && (list.size() < 5 || validBankAccount(list[4]))
+        && (list.size() < 6 || validBankAccount(list[5]));
+    }
+
     // ===============================================================
     // Transaction & Reversal Financial Integrity Checks
     // ===============================================================
@@ -522,9 +544,10 @@ service cloud.firestore {
         && (isPlatformAdmin() || getAfter(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid)).data.role == 'owner');
 
       allow update: if owner(companyId)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'bankInfo'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'bankInfo', 'bankAccounts'])
         && text(request.resource.data.name, 100)
-        && (!('bankInfo' in request.resource.data) || isValidBankInfo(request.resource.data.bankInfo));
+        && (!('bankInfo' in request.resource.data) || isValidBankInfo(request.resource.data.bankInfo))
+        && (!('bankAccounts' in request.resource.data) || validBankAccounts(request.resource.data.bankAccounts));
 
       allow delete: if false;
 

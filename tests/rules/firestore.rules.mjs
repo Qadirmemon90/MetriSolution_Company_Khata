@@ -230,3 +230,27 @@ test('app store: company settings keep the saved invoice note and terms', async 
   assert.deepEqual(s.state.company.bankInfo, { bankName: 'B', note: 'Pay early', terms: 'Net 15' });
   s.destroy();
 });
+
+test('app store: the owner can save six full bank accounts, and only valid lists are accepted', async () => {
+  const s = await open('owner'), company = f.doc(dbFor('owner'), 'companies', s.id);
+  const bank = i => ({ bankName: `Bank ${i}`, accountTitle: 'Acme', accountNumber: String(i), iban: '', currency: 'USD' });
+  const six = Array.from({ length: 6 }, (_, i) => bank(i));
+  await s.updateCompany('Acme', { ...bankInfo });
+  await settle();
+  await s.saveBankAccounts(six, 'Six banks');
+  await settle();
+  assert.equal(s.state.company.bankAccounts.length, 6);
+  assert.deepEqual([s.state.company.bankInfo.bankName, s.state.company.bankInfo.note], ['Bank 0', bankInfo.note]);
+  for (const list of [[], [...six, bank(6)], 'x', ['x'], [{ ...bank(1), extra: 1 }], [bank(1), { ...bank(2), currency: 'XXX' }], [...six.slice(0, 5), { ...bank(5), bankName: '' }],
+    [{ ...bank(1), iban: 5 }], [{ ...bank(1), accountTitle: ['x'] }], [{ ...bank(1), accountNumber: null }], [{ bankName: ['a'], accountTitle: ['a'], accountNumber: ['a'], iban: ['a'] }], [{ bankName: 'Only a name' }], [{ ...bank(1), iban: 'x'.repeat(400) }]]) {
+    await assertFails(f.updateDoc(company, { bankAccounts: list }));
+  }
+  // An owner added as a member needs more lookups, so this is the most expensive save.
+  await env.withSecurityRulesDisabled(ctx => f.updateDoc(at(ctx.firestore(), 'members', users.viewer), { role: 'owner' }));
+  const member = await open('viewer');
+  member.role = 'owner';
+  await member.saveBankAccounts(six, 'Six again');
+  member.destroy();
+  for (const who of ['accountant', 'stranger']) await assertFails(f.updateDoc(f.doc(dbFor(who), 'companies', s.id), { bankAccounts: six }));
+  s.destroy();
+});

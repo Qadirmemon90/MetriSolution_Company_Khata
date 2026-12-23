@@ -140,9 +140,6 @@ p.help { margin-bottom: 14px; }
 .advanced { margin-bottom: 16px; }
 .advanced summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 12px; width: fit-content; }
 .advanced summary:hover { color: var(--ink); }
-.password-wrap { position: relative; }
-.field .password-wrap input { padding-right: 46px; }
-.password-wrap .icon-button { position: absolute; right: 3px; top: 3px; }
 
 .segment { position: relative; isolation: isolate; display: inline-flex; max-width: 100%; padding: 3px; gap: 2px; border-radius: 11px; background: var(--surface-2); overflow-x: auto; scrollbar-width: none; }
 .segment::-webkit-scrollbar { display: none; }
@@ -396,16 +393,62 @@ table.plain .total td { font-weight: 700; }
 /* The copy that fades out once the page is ready (motion.js). */
 body > .boot { position: fixed; inset: 0; z-index: 50; background: var(--bg); pointer-events: none; }
 body > .boot * { animation: none; }
-.login { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 100vh; min-height: 100dvh; }
-.login-panel { align-self: center; justify-self: center; width: min(400px, 100%); padding: 40px 20px; }
-.login-panel h1 { font-size: 26px; margin: 36px 0 4px; }
-.login-panel form { margin-top: 26px; }
+.login { display: grid; place-items: center; min-height: 100vh; min-height: 100dvh; padding: 24px; background: radial-gradient(60vw 60vh at 0% 0%, color-mix(in srgb, var(--chart-1) 14%, transparent), transparent), radial-gradient(60vw 60vh at 100% 100%, color-mix(in srgb, var(--chart-2) 11%, transparent), transparent), var(--bg); }
+.login-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: min(980px, 100%); min-height: 620px; border: 1px solid var(--line); border-radius: 26px; background: var(--surface); box-shadow: 0 24px 70px rgba(23, 21, 31, .12); overflow: hidden; }
+.login-panel { align-self: center; justify-self: center; width: min(420px, 100%); padding: 36px 32px; }
+.login-panel h1 { font-size: 26px; margin: 30px 0 4px; }
+.login-panel form { margin-top: 24px; }
 .login-brand { padding: 0; }
-.login-brand img { width: 48px; height: 48px; }
-.login-switch { margin-top: 20px; text-align: center; font-size: 13px; color: var(--muted); }
-.login-aside { display: grid; place-content: center; justify-items: center; gap: 34px; margin: 16px; border-radius: 24px; background: #1c1330; color: #fff; }
-.login-aside img { height: min(38vh, 320px); width: auto; }
-.login-aside p { font-size: clamp(22px, 2.4vw, 32px); font-weight: 700; letter-spacing: -.025em; line-height: 1.25; text-align: center; }
+.login-brand img { width: 44px; height: 44px; }
+.input-icon { position: relative; }
+.input-icon > .icon { position: absolute; left: 14px; top: 50%; width: 18px; height: 18px; color: var(--muted); transform: translateY(-50%); pointer-events: none; }
+.input-icon:focus-within > .icon { color: var(--accent); }
+.field .input-icon input { min-height: 48px; padding-left: 43px; border-radius: 12px; }
+.input-icon .icon-button { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); }
+.input-icon:has(.icon-button) input { padding-right: 50px; }
+.caps-hint { margin: -6px 0 12px; font-size: 12px; font-weight: 600; color: var(--amber); }
+.login-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 6px 16px; margin: 2px 0 18px; font-size: 13px; }
+.login-row summary { width: fit-content; color: var(--muted); cursor: pointer; }
+.login-row summary b { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.login-row details[open] { order: 1; flex-basis: 100%; }
+.login-row details[open] summary { margin-bottom: 12px; }
+.login-row details .field { margin-bottom: 0; }
+.login-panel .btn.large { min-height: 48px; border-radius: 12px; }
+.login-sent { display: flex; gap: 12px; margin-top: 24px; padding: 16px; border-radius: 12px; background: var(--green-soft); }
+.login-sent .icon { flex: none; color: var(--green); }
+.login-sent b { overflow-wrap: anywhere; }
+.login-switch { margin-top: 18px; text-align: center; font-size: 13px; color: var(--muted); }
+.login-secure { display: flex; justify-content: center; align-items: center; gap: 7px; margin-top: 22px; font-size: 12px; color: var(--muted); }
+.login-secure .icon { flex: none; width: 14px; height: 14px; }
+.login-aside { position: relative; isolation: isolate; display: grid; align-content: center; justify-items: center; gap: 26px; margin: 12px; padding: 32px; border-radius: 18px; background: #160e29; color: #fff; overflow: hidden; }
+.login-aside img { height: min(26vh, 200px); width: auto; animation: float 6s ease-in-out infinite; }
+.login-aside p { font-size: clamp(22px, 2.4vw, 30px); font-weight: 700; letter-spacing: -.025em; line-height: 1.25; text-align: center; }
+.login-aside ul { display: grid; gap: 10px; list-style: none; font-size: 13.5px; }
+.login-aside li { display: flex; align-items: center; gap: 10px; color: rgba(255, 255, 255, .88); }
+.login-aside li .icon { width: 18px; height: 18px; }
+.glow { position: absolute; z-index: -1; width: 95%; aspect-ratio: 1; border-radius: 50%; animation: drift 14s ease-in-out infinite alternate; }
+.glow.one { left: -35%; top: -20%; background: radial-gradient(closest-side, rgba(122, 69, 230, .75), transparent); }
+.glow.two { right: -40%; bottom: -22%; background: radial-gradient(closest-side, rgba(245, 129, 31, .5), transparent); animation-duration: 18s; }
+.glow.three { left: 5%; bottom: -45%; background: radial-gradient(closest-side, rgba(26, 127, 240, .5), transparent); animation-duration: 22s; animation-direction: alternate-reverse; }
+@keyframes drift { to { transform: translate(14%, 12%) scale(1.15); } }
+@keyframes float { 50% { transform: translateY(-10px); } }
+.login > .login-connected { border-radius: 26px; }
+/* ---------- Bank accounts (Settings) ---------- */
+.bank-list { display: grid; gap: 10px; list-style: none; }
+.bank-list li { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.bank-list li > div:first-of-type { flex: 1; min-width: 0; }
+.bank-list strong { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; }
+.bank-list div > span { display: block; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.bank-list div > span.negative { color: var(--red); font-weight: 600; }
+.bank-list b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.bank-actions { display: flex; align-items: center; gap: 2px; }
+@media (max-width: 640px) {
+  .bank-list li { flex-wrap: wrap; }
+  .bank-list li > div:first-of-type { flex-basis: calc(100% - 48px); }
+  .bank-actions { flex-basis: 100%; justify-content: flex-end; }
+}
+.tag { padding: 1px 7px; border-radius: 99px; background: var(--surface-2); color: var(--muted); font-size: 11px; font-weight: 600; }
+.tag.default { background: var(--brand-soft); color: var(--accent); }
 .login-connected { grid-column: 1 / -1; display: grid; gap: 12px; justify-items: center; text-align: center; padding: 36px 28px; }
 .login-connected h1 { margin: 8px 0 0; font-size: 22px; }
 .login-mark { height: 60px; }
@@ -416,8 +459,8 @@ body > .boot * { animation: none; }
 @keyframes fill { 0% { clip-path: inset(100% 0 0 0); } 55%, 75% { clip-path: inset(0); opacity: 1; } 100% { clip-path: inset(0); opacity: 0; } }
 @keyframes slide { from { transform: translateX(-110%); } to { transform: translateX(235%); } }
 @keyframes spin { to { transform: rotate(360deg); } }
-.login.enter .login-panel { animation: rise .5s var(--ease); }
-.login.enter .login-aside img { animation: rise .8s .1s var(--ease) backwards; }
+
+.login.enter .login-card { animation: rise .5s var(--ease); }
 .login.enter .login-aside p { animation: rise .8s .25s var(--ease) backwards; }
 .modal-overlay.enter { animation: fade .18s; }
 .modal-overlay.enter .modal { animation: rise .25s var(--ease); }
@@ -444,8 +487,10 @@ body > .boot * { animation: none; }
   .content { padding: 24px 20px 56px; }
   .toolbar { grid-template-columns: 1fr 1fr; }
   .toolbar input[type=search] { grid-column: 1 / -1; }
-  .login { grid-template-columns: minmax(0, 1fr); }
+  .login-card { grid-template-columns: minmax(0, 1fr); width: min(460px, 100%); min-height: 0; }
   .login-aside { display: none; }
+  .login { padding: 16px; }
+  .login-panel { padding: 32px 24px; }
 }
 
 /* ---------- Phone: tables become lists, dialogs become sheets ---------- */

@@ -113,9 +113,12 @@ if (!store.state.accounts.length) await seed(store);
 store.destroy();
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
+// The same security headers as the live site.
+const { hosting } = JSON.parse(await readFile('firebase.json', 'utf8'));
+const HEADERS = Object.fromEntries(hosting.headers[0].headers.map(h => [h.key, h.value]));
 createServer(async (req, res) => {
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://localhost').pathname)).replaceAll('\\', '/');
-  const send = (type, body) => res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store' }).end(body);
+  const send = (type, body) => res.writeHead(200, { ...HEADERS, 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store' }).end(body);
   if (path === '/firebase-config.js') return send('text/javascript', `export const firebaseConfig = ${JSON.stringify(config)};`);
   try {
     send(TYPES[extname(path)] || (path === '/' ? 'text/html' : 'application/octet-stream'), await readFile(join('dist', path === '/' ? 'index.html' : path)));

@@ -8,7 +8,7 @@ Company cashbook in **HTML, CSS and vanilla JavaScript** with **Firebase Authent
 - **Transactions**: income, expense, owner funding/withdrawal, salary, transfer; search, filters, CSV export.
 - **Accounts**: bank, cash aur digital wallet, har account ki apni currency.
 - **Invoices**: items, discount, partial/full payments, PDF, print, HTML, WhatsApp text, monthly retainers.
-- **Clients, Services, Team & payroll, Salary slips, Reports, Settings** (light/dark theme, JSON backup, activity log).
+- **Clients, Services, Team & payroll, Salary slips, Reports, Settings** (up to 6 bank accounts for invoices, light/dark theme, JSON backup, activity log).
 - Ledger entries delete nahi hotin: ghalat entry reason ke saath reverse hoti hai.
 
 ## Currencies
